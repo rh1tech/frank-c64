@@ -140,6 +140,18 @@ void MOS6510::Reset()
 	// Read reset vector
 	pc = read_word(0xfffc);
 	jammed = false;
+
+	/* Diagnostic: what the 6510 actually booted from.
+	 *
+	 * A cartridge that loads correctly and still leaves you at the BASIC
+	 * prompt is indistinguishable from one that failed to load, unless
+	 * you can see the vector. $FCE2 is the KERNAL's own reset entry - if
+	 * that is what came back, the cartridge was not banked in at $FFFC.
+	 * The C2 master has no console, so this is read over SWD. */
+	extern uint32_t cpu_reset_diag[3];
+	cpu_reset_diag[0] = pc;
+	cpu_reset_diag[1] = the_cart->notEXROM;
+	cpu_reset_diag[2] = the_cart->notGAME;
 }
 
 

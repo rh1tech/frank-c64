@@ -642,8 +642,29 @@ bool IsCartridgeFile(const std::string & path)
  *  Construct cartridge object from image file path, return nullptr on error
  */
 
+/*
+ * Why a .crt failed, readable over SWD.
+ *
+ * The C2 master has no console - USB is a HID host - so the printf below
+ * reaches nobody on the board this matters most on. A cartridge that
+ * refuses to load is otherwise indistinguishable from one that loads and
+ * crashes: both leave you at a BASIC prompt.
+ *
+ *   mdw <&crt_diag> 8  ->  result, type, exrom, game,
+ *                          chip_type, chip_bank, chip_start, chip_size
+ * the last four describe the CHIP packet that was rejected, if any
+ * result: 0 none attempted, 1 loaded, 2 open failed, 3 read error,
+ *         4 bad signature or version, 5 unsupported type
+ */
+uint32_t crt_diag[8];
+
+/* Filled by MOS6510::Reset(): reset vector, notEXROM, notGAME. */
+uint32_t cpu_reset_diag[3];
+
 Cartridge * Cartridge::FromFile(const std::string & path, std::string & ret_error_msg)
 {
+	for (unsigned i = 0; i < 8; ++i) crt_diag[i] = 0;
+	crt_diag[1] = 0xffff;
 	// Empty path = no cartridge
 	if (path.empty())
 		return nullptr;
@@ -664,13 +685,21 @@ Cartridge * Cartridge::FromFile(const std::string & path, std::string & ret_erro
 
 		// Check for signature and version
 		uint16_t version = (header[0x14] << 8) | header[0x15];
-		if (memcmp(header, "C64 CARTRIDGE   ", 16) != 0 || version != 0x0100)
+		if (memcmp(header, "C64 CARTRIDGE   ", 16) != 0 || version != 0x0100) {
+			crt_diag[0] = 4;
+			crt_diag[1] = version;
 			goto error_unsupp;
+		}
 
 		// Create cartridge object according to type
 		uint16_t type = (header[0x16] << 8) | header[0x17];
 		uint8_t exrom = header[0x18];
 		uint8_t game = header[0x19];
+
+		crt_diag[0] = 5;   // provisionally "unsupported" until it loads
+		crt_diag[1] = type;
+		crt_diag[2] = exrom;
+		crt_diag[3] = game;
 
 #ifdef FRODO_RP2350
 		printf("CRT: type=%d exrom=%d game=%d\n", type, exrom, game);
@@ -733,11 +762,17 @@ Cartridge * Cartridge::FromFile(const std::string & path, std::string & ret_erro
 					uint16_t chip_size  = (header[0x0e] << 8) | header[0x0f];
 
 					// chip_type: 0=ROM, 1=RAM, 2=Flash ROM (EasyFlash uses 2)
+					crt_diag[4] = chip_type;
+					crt_diag[5] = chip_bank;
+					crt_diag[6] = chip_start;
+					crt_diag[7] = chip_size;
+
 					if (memcmp(header, "CHIP", 4) != 0 ||
 					    (chip_type != 0 && chip_type != 2) ||
 					    chip_bank >= CartridgeEasyFlash::NUM_BANKS ||
 					    chip_size > CartridgeEasyFlash::BANK_SIZE) {
 						delete ef;
+						crt_diag[0] = 6;   // bad CHIP packet
 						goto error_unsupp;
 					}
 
@@ -749,6 +784,7 @@ Cartridge * Cartridge::FromFile(const std::string & path, std::string & ret_erro
 						dest = ef->RomH() + chip_bank * CartridgeEasyFlash::BANK_SIZE;
 					} else {
 						delete ef;
+						crt_diag[0] = 7;   // CHIP load address not $8000/$A000/$E000
 						goto error_unsupp;
 					}
 #ifndef PSRAM_MAX_FREQ_MHZ
@@ -773,6 +809,7 @@ Cartridge * Cartridge::FromFile(const std::string & path, std::string & ret_erro
 				}
 
 				fclose(f);
+				crt_diag[0] = 1;
 				return ef;
 			}
 			default:
@@ -838,12 +875,14 @@ Cartridge * Cartridge::FromFile(const std::string & path, std::string & ret_erro
 		}
 		fclose(f);
 	}
+	crt_diag[0] = 1;
 	return cart;
 
 error_read:
 	delete cart;
 	fclose(f);
 
+	crt_diag[0] = 3;
 	ret_error_msg = "Error reading cartridge file";
 	return nullptr;
 

@@ -176,11 +176,46 @@ The audio has since been verified against a `C2_LOCAL_SOUND=1` control
 on the same board, with a tune actually playing: spectra match within
 0.5 dB in every band. See docs/C2_SID_SPLIT.md.
 
-## 3. `pop.crt` fails to start
+## 3. EasyFlash cartridges boot the cartridge, then fall through to BASIC
 
-Loading `/c64/pop.crt` via the autostart hook leaves the machine at
-`?OVERFLOW ERROR IN 0` rather than starting the cartridge. Other CRT
-types are untested. D64 loading works.
+`/c64/pop.crt` (Prince of Persia, Mr. SID) ends at the BASIC prompt. The
+obvious reading — "unsupported cartridge type" — is **wrong**, and the
+earlier note here saying so has been removed.
+
+Measured over SWD with the diagnostics now in `Cartridge.cpp` and
+`CPUC64.cpp`:
+
+| | |
+|---|---|
+| `crt_diag[0]` | 1 — the CRT **loaded successfully** |
+| `crt_diag[1]` | 32 — EasyFlash, which *is* handled |
+| header EXROM/GAME | 1 / 0 — Ultimax |
+| `cpu_reset_diag[0]` | **$E000** — the reset vector came from the cartridge |
+| `cpu_reset_diag[1..2]` | notEXROM 1, notGAME 0 — Ultimax active at reset |
+
+So the file parses, all 64+ CHIP packets load into PSRAM, the cartridge
+is banked in, Ultimax is entered, and the 6510 starts executing the
+cartridge's own boot code at `$E000`. Everything up to that point works.
+
+What then happens is that the machine ends up at a genuine KERNAL boot
+("38911 BASIC BYTES FREE"). That points at the EasyFlash **bank and mode
+register emulation** — `$DE00` (bank) and `$DE02` (mode/MXG) in
+`CartridgeEasyFlash` — rather than at loading: the cartridge's startup
+code runs, does not find the machine state it expects, and disables
+itself.
+
+Next: log writes to `$DE00`/`$DE02` with the bank and MXG values, and
+compare the sequence against the EasyFlash specification's Table 2.4/2.5.
+The relevant code is `CartridgeEasyFlash::WriteIO1`/`WriteIO2` and
+`update_config()`.
+
+Two diagnostics were needed to get this far and are worth keeping, since
+the C2 master has no console:
+
+```sh
+mdw <&crt_diag> 8         # result, type, exrom, game, then the CHIP packet
+mdw <&cpu_reset_diag> 3   # reset vector, notEXROM, notGAME
+```
 
 ## 4. Processor-level 1541 emulation is never stepped
 
@@ -188,3 +223,14 @@ types are untested. D64 loading works.
 loop has at `src/C64.cpp:807`, so `TheCPU1541` never runs even though
 `ThePrefs.Emul1541Proc` defaults to true. Disk access relies entirely on
 the DOS-level IEC trap, and the profiler's 1541 bucket reads zero.
+
+**It will not fit in accurate mode, and that is now measured rather than
+argued.** Frodo SC uses 19.5-19.8 ms of a 20 ms frame at 504 MHz
+(docs/PERFORMANCE.md), so there is 1-2% spare. Stepping a second 6502
+every cycle — which is what `emulate_1541_cycle()` does — needs far more
+than that. The SC path calls it only when `ThePrefs.Emul1541Proc` is set,
+so the code is in place and the budget is not.
+
+In Frodo Lite there is room: emulation work is 2.5 ms of 20 ms. If
+processor-level drive emulation is wanted, Lite is where it goes, and it
+should be measured before being enabled by default.
