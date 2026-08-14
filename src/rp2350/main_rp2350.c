@@ -24,6 +24,7 @@
 #include "hardware/vreg.h"
 #include "hardware/gpio.h"
 #include "hardware/watchdog.h"
+#include "hardware/structs/watchdog.h"
 #if PICO_RP2350
 #include "hardware/structs/qmi.h"
 #endif
@@ -49,6 +50,13 @@
 
 // Start screen
 #include "startscreen.h"
+
+#if C2_SID_LINK
+#include "link_master.h"
+#endif
+
+// Frame profiler (compiles to nothing unless PROFILE_ENABLED)
+#include "profile.h"
 
 // Forward declarations for timing functions
 static uint32_t rp2350_get_ticks_ms(void);
@@ -78,6 +86,11 @@ void input_rp2350_poll(uint8_t *key_matrix, uint8_t *rev_matrix, uint8_t *joysti
 // Disk loader (from disk_loader.c)
 void disk_loader_init(void);
 void disk_loader_scan(void);
+
+// Loads a PRG/D64/G64/D81/CRT and queues the appropriate start command
+void c64_load_file(const char *filename);
+// Pushes up to 10 characters into the C64 keyboard buffer at $0277
+void c64_type_string(const char *str);
 
 #ifdef __cplusplus
 }
@@ -191,6 +204,12 @@ static void __no_inline_not_in_flash_func(init_clocks)(void) {
 }
 
 static void __no_inline_not_in_flash_func(init_stdio)(void) {
+#if !ENABLE_DEBUG_LOGS && PROFILE_ENABLED
+    // A profiling build needs a console even without verbose logging.
+    // No startup delay and no banner: the profiler prints once a second
+    // forever, so a missed first line costs nothing.
+    stdio_init_all();
+#endif
 #if ENABLE_DEBUG_LOGS
     // Initialize stdio AFTER clock is stable
     stdio_init_all();
@@ -388,32 +407,47 @@ static void init_audio(void) {
 // Fault Handler (for debugging crashes)
 //=============================================================================
 
-// Override HardFault handler to print diagnostics
-void __attribute__((naked)) HardFault_Handler(void) {
+/*
+ * Hard fault handler.
+ *
+ * The name matters: the Pico SDK's vector table entry is `isr_hardfault`,
+ * so the `HardFault_Handler` this file used to define was never installed
+ * and every fault span forever in the SDK's default spin loop with no
+ * diagnostics at all. That is what made the first C2 fault take a stack
+ * archaeology session to locate.
+ *
+ * The frame is stashed in watchdog scratch, which survives the reset that
+ * follows, so it can be read back over SWD with:
+ *
+ *   mdw 0x400d8000 8      # scratch[0..7]: r0 r1 r2 r3 r12 lr PC xPSR
+ *
+ * ...without having to guess where the exception frame landed.
+ */
+void __attribute__((naked)) isr_hardfault(void) {
     __asm volatile(
+        "mov r0, lr\n"
+        "movs r1, #4\n"
+        "tst r0, r1\n"
+        "beq 1f\n"
+        "mrs r0, psp\n"
+        "b hard_fault_handler_c\n"
+        "1:\n"
         "mrs r0, msp\n"
         "b hard_fault_handler_c\n"
     );
 }
 
 void hard_fault_handler_c(uint32_t *stack) {
-    uint32_t r0 = stack[0];
-    uint32_t r1 = stack[1];
-    uint32_t r2 = stack[2];
-    uint32_t r3 = stack[3];
-    uint32_t r12 = stack[4];
-    uint32_t lr = stack[5];
-    uint32_t pc = stack[6];
-    uint32_t psr = stack[7];
-/*
-    printf("\n!!! HARD FAULT !!!\n");
-    printf("PC=0x%08lX LR=0x%08lX PSR=0x%08lX\n",
-           (unsigned long)pc, (unsigned long)lr, (unsigned long)psr);
-    printf("R0=0x%08lX R1=0x%08lX R2=0x%08lX R3=0x%08lX\n",
-           (unsigned long)r0, (unsigned long)r1, (unsigned long)r2, (unsigned long)r3);
-    printf("R12=0x%08lX SP=0x%08lX\n",
-           (unsigned long)r12, (unsigned long)(uint32_t)stack);
-*/
+    // Stash the exception frame where it can be read back over SWD
+    // without guessing which stack it landed on:
+    //   mdw 0x400d8000 8   -> r0 r1 r2 r3 r12 lr PC xPSR
+    //   mdw 0x400d8020 4   -> CFSR HFSR MMFAR BFAR
+    // Scratch survives a reset, so a fault that reboots is still
+    // readable afterwards.
+    for (int i = 0; i < 8; i++) {
+        watchdog_hw->scratch[i] = stack[i];
+    }
+
     // Blink LED or hang forever
 #ifdef PICO_DEFAULT_LED_PIN
     gpio_init(PICO_DEFAULT_LED_PIN);
@@ -512,6 +546,46 @@ static void emulator_main_loop(void) {
     // watchdog_enable(2000, true);
 
     while (!g_quit_requested) {
+        // Frame timing brackets the work only, not the pacing wait below,
+        // so the figure stays meaningful once emulation is faster than
+        // real time and most of the wall clock is sleep.
+        prof_frame_begin();
+
+#ifdef AUTOSTART_PATH
+        // Unattended benchmark hook.
+        //
+        // The disk browser needs F10 on a physical keyboard, which makes
+        // it impossible to measure a real workload from a script. This
+        // loads one file automatically so the profiler comparison can be
+        // run over a game instead of the BASIC prompt.
+        //
+        // Two steps, because one will not do. c64_load_file() for a D64
+        // pushes LOAD"*",8,1 into the C64's keyboard buffer at $0277 —
+        // and that buffer is ten bytes, which the LOAD command fills
+        // exactly. There is no room to append RUN, so loading leaves the
+        // machine sitting at READY with the game in memory, which is a
+        // lighter workload than the BASIC prompt rather than a heavier
+        // one.
+        //
+        // The first delay is not cosmetic either: nothing consumes the
+        // keyboard buffer until BASIC is up, so firing at init would drop
+        // the command on the floor.
+        if (total_frames == AUTOSTART_DELAY_FRAMES) {
+            MII_DEBUG_PRINTF("Autostart: loading %s\n", AUTOSTART_PATH);
+            c64_load_file(AUTOSTART_PATH);
+        }
+#ifdef AUTOSTART_RUN_FRAMES
+        // RUN is typed exactly once, never retried. $0277-$0280 and $C6
+        // are ordinary RAM to a running game, so poking the keyboard
+        // buffer again later would corrupt whatever the game keeps
+        // there — a benchmark that crashes what it is measuring.
+        if (total_frames == AUTOSTART_RUN_FRAMES) {
+            MII_DEBUG_PRINTF("Autostart: RUN\n");
+            c64_type_string("RUN\r");
+        }
+#endif
+#endif
+
         if (!disk_ui_is_visible()) {
             // Run one frame of C64 emulation
           //  if (first_frame) MII_DEBUG_PRINTF("Running first frame...\n");
@@ -520,10 +594,17 @@ static void emulator_main_loop(void) {
 
             // Update audio (SID -> I2S)
             sid_i2s_update();
+            PROF_TICK(PROF_AUDIO);
+
+            prof_overlay();
         } else {
             input_rp2350_poll_no_c64_acts();
             disk_ui_render();
         }
+
+        prof_frame_end();
+        prof_report();
+
         frame_count++;
         total_frames++;
 
@@ -573,6 +654,10 @@ int main(void) {
 
     // Initialize stdio for debug output
     init_stdio();
+
+    // Arm the cycle counter. Must follow init_clocks(): the profiler
+    // latches clk_sys here to convert cycles to microseconds.
+    prof_init();
 
 #ifdef PSRAM_MAX_FREQ_MHZ
     // Initialize PSRAM
@@ -625,6 +710,19 @@ int main(void) {
 
     // Initialize audio (I2S)
     init_audio();
+
+#if C2_SID_LINK
+    // Bring up the inter-processor link before the emulator, so the SID
+    // renderer created inside c64_init() finds it already probed.
+    //
+    // After the clock is final, and after the other PIO users: this
+    // claims PIO2, HDMI has PIO1 and I2S has PIO0. The slave's system
+    // clock is compared against ours during HELLO, so this must not run
+    // before set_sys_clock_khz().
+#ifndef C2_LINK_NO_INIT
+    link_master_init();
+#endif
+#endif
 
     // Run emulator on Core 0
     emulator_main_loop();

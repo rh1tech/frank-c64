@@ -1,6 +1,10 @@
 # Build directory
 build/
 
+# FRANK Core 2: one build tree per half
+build-c2-master/
+build-c2-slave/
+
 # Release builds
 release/
 

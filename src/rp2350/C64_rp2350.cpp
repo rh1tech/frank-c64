@@ -45,6 +45,15 @@ extern "C" {
 // Platform-specific
 #include "Display_rp2350.h"
 #include "ROM_data.h"
+#include "profile.h"
+
+#if C2_SID_LINK
+extern "C" {
+extern uint32_t sid_link_frame_cycle;
+void sid_link_end_frame(void);
+void sid_link_push_state(void);
+}
+#endif
 
 #include <cstring>
 #include <cstdlib>
@@ -579,6 +588,8 @@ bool c64_run_frame(void)
 
     C64 *c64 = TheC64;
 
+    PROF_START();
+
     // Poll input BEFORE frame emulation so games see current joystick state
     c64->TheCIA1->Joystick1 = 0xff;
     c64->TheCIA1->Joystick2 = 0xff;
@@ -590,6 +601,38 @@ bool c64_run_frame(void)
     extern uint8_t input_get_joystick2(void);
     c64->TheCIA1->Joystick1 &= c64->joykey;           // Port 1 from joystick1
     c64->TheCIA1->Joystick2 &= input_get_joystick2(); // Port 2 from joystick2
+
+#ifdef AUTOSTART_FIRE
+    // Unattended benchmark hook: pulse fire on both ports so a title
+    // screen or "press fire" prompt does not park the benchmark on a
+    // static screen. Loading a game is not the same as running one, and
+    // a title screen is a different — usually much lighter — workload.
+    //
+    // Pulsed rather than held: a held fire button is a button that is
+    // never *pressed*, so edge-triggered menus never advance.
+    //
+    // SPACE goes with it, because crack intros overwhelmingly wait on
+    // the keyboard rather than the joystick — measured here: fire alone
+    // left three different intros scrolling indefinitely.
+    //
+    // SPACE is injected into the C64 key matrix (row 7, column 4), not
+    // into the BASIC keyboard buffer at $0277. A running game treats
+    // $0277-$0280 and $C6 as ordinary RAM, so poking them mid-game
+    // corrupts whatever it keeps there — a benchmark that crashes what
+    // it is measuring. Driving the matrix is what a real key does.
+    {
+        static uint32_t fire_frame = 0;
+        ++fire_frame;
+        if (fire_frame > AUTOSTART_FIRE && (fire_frame % 90u) < 6u) {
+            c64->TheCIA1->Joystick1 &= ~0x10;
+            c64->TheCIA1->Joystick2 &= ~0x10;
+            c64->TheCIA1->KeyMatrix[7] &= ~(1 << 4);
+            c64->TheCIA1->RevMatrix[4] &= ~(1 << 7);
+        }
+    }
+#endif
+
+    PROF_TICK(PROF_INPUT);
 
     // Run one frame's worth of emulation (line-based)
     bool frame_complete = false;
@@ -603,23 +646,41 @@ bool c64_run_frame(void)
         //     watchdog_update();
         // }
 
+#if C2_SID_LINK
+        // Stamp SID writes with where in the frame they happened. Frodo
+        // Lite runs the CPU a whole line at a time, so this is line
+        // granularity — the same resolution DigitalRenderer already
+        // worked at when it sampled mode_vol/res_filt once per line.
+        sid_link_frame_cycle = (uint32_t)line_count * CYCLES_PER_LINE;
+#endif
+
         // Emulate one raster line
         int cycles_left = 0;
         unsigned vic_flags = c64->TheVIC->EmulateLine(cycles_left);
+        PROF_TICK(PROF_VIC);
 
         // SID emulation (audio samples)
         c64->TheSID->EmulateLine();
+        PROF_TICK(PROF_SID);
 
 #if !PRECISE_CIA_CYCLES
         // CIA timers
         c64->TheCIA1->EmulateLine(ThePrefs.CIACycles);
         c64->TheCIA2->EmulateLine(ThePrefs.CIACycles);
+        PROF_TICK(PROF_CIA);
 #endif
 
         // CPU emulation
         // Frodo's $f2 opcode mechanism handles IEC traps internally
+        //
+        // NOTE: the 1541 drive CPU is deliberately absent here. Frodo's own
+        // line loop (C64.cpp:807) interleaves TheCPU1541 with TheCPU when
+        // ThePrefs.Emul1541Proc is set; this port never steps it, so disk
+        // access relies entirely on the DOS-level IEC trap path. The
+        // PROF_1541 bucket therefore reads zero until that is addressed.
         c64->TheCPU->EmulateLine(cycles_left);
         c64->cycle_counter += CYCLES_PER_LINE;
+        PROF_TICK(PROF_CPU);
 
         line_count++;
 
@@ -632,6 +693,13 @@ bool c64_run_frame(void)
             c64->TheCIA2->CountTOD();
         }
     }
+
+#if C2_SID_LINK
+    // One exchange per frame, here rather than per line: a control round
+    // trip is ~140 us, so 312 of them would be five times the frame.
+    sid_link_end_frame();
+    PROF_TICK(PROF_SID);
+#endif
 #if 0
     // Debug: warn if we hit the safety limit
     if (line_count >= MAX_LINES_PER_FRAME) {
