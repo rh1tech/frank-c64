@@ -272,6 +272,30 @@ void MOS6510::new_config()
 
 
 /*
+ *  Open-bus noise source
+ *
+ *  The upper nibble of a colour RAM read, and the value a cartridge sees
+ *  for an unmapped I/O read, are whatever happened to be on the data bus
+ *  - so any cheap noise will do. It has to be *cheap*, though: this sits
+ *  inside read_byte_io(), and newlib's rand() is an out-of-line call into
+ *  flash with global state, from code that is otherwise resident in SRAM.
+ *
+ *  xorshift32, seeded to anything non-zero.
+ */
+static uint32_t open_bus_state = 0x2545f491;
+
+static inline uint32_t open_bus_noise()
+{
+	uint32_t x = open_bus_state;
+	x ^= x << 13;
+	x ^= x >> 17;
+	x ^= x << 5;
+	open_bus_state = x;
+	return x;
+}
+
+
+/*
  *  Read a byte from I/O / ROM space
  */
 
@@ -313,17 +337,17 @@ inline uint8_t MOS6510::read_byte_io(uint16_t adr)
 					case 0x9:
 					case 0xa:
 					case 0xb:
-						return color_ram[adr & 0x03ff] | (rand() & 0xf0);
+						return color_ram[adr & 0x03ff] | (open_bus_noise() & 0xf0);
 					case 0xc:	// CIA 1
 						return the_cia1->ReadRegister(adr & 0x0f);
 					case 0xd:	// CIA 2
 						return the_cia2->ReadRegister(adr & 0x0f);
 					case 0xe:	// Cartridge I/O 1 (or open)
-						return the_cart->ReadIO1(adr & 0xff, rand());
+						return the_cart->ReadIO1(adr & 0xff, open_bus_noise());
 					case 0xf:	// Cartridge I/O 2 (or open)
 						// Full $DF00-$DFFF access for cartridges
 						// EasyFlash needs all 256 bytes of RAM at this location
-						return the_cart->ReadIO2(adr & 0xff, rand());
+						return the_cart->ReadIO2(adr & 0xff, open_bus_noise());
 				}
 			} else if (char_in) {
 				return char_rom[adr & 0x0fff];

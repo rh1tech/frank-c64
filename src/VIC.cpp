@@ -172,24 +172,55 @@ typedef union {
 
 static uint8_t text_colors[16];  // Palette colors for text rendering
 
+/*
+ * Pixel selection masks: 0xFF in each byte the character bitmap wants
+ * drawn in the foreground colour, 0x00 where it wants the background.
+ *
+ * The desktop build's 512 KB TextColorTable[fg][bg][data][half] does not
+ * fit here, and computing eight conditional byte selects per 4 pixels
+ * (the previous approach) is the hot inner term of every text-mode line.
+ *
+ * Splitting the table along the colour axis instead of the data axis
+ * makes it 2 KB and, unlike a [fg][data][half] table with the background
+ * fixed, it stays correct for ECM — where the background is one of four
+ * colours chosen per character, so a table keyed on a single global
+ * background would be wrong exactly where a demo notices.
+ *
+ * Non-const, so it lives in .bss (SRAM) rather than flash .rodata.
+ */
+static uint32_t PixelMaskTable[256][2];
+
 // Compute text color on the fly - replaces TextColorTable[fg][bg][data][half]
 static inline uint32_t compute_text_color(uint8_t fg, uint8_t bg, uint8_t data, int half)
 {
-	uint8_t fg_col = text_colors[fg];
-	uint8_t bg_col = text_colors[bg];
-	TextColorEntry entry;
-	if (half == 0) {
-		entry.a.a = (data & 0x80) ? fg_col : bg_col;
-		entry.a.b = (data & 0x40) ? fg_col : bg_col;
-		entry.a.c = (data & 0x20) ? fg_col : bg_col;
-		entry.a.d = (data & 0x10) ? fg_col : bg_col;
-	} else {
-		entry.a.a = (data & 0x08) ? fg_col : bg_col;
-		entry.a.b = (data & 0x04) ? fg_col : bg_col;
-		entry.a.c = (data & 0x02) ? fg_col : bg_col;
-		entry.a.d = (data & 0x01) ? fg_col : bg_col;
+	// Broadcast each colour across a word, then choose per byte. The
+	// two call sites for the two halves share fg/bg, so the compiler
+	// hoists both broadcasts out of the pair.
+	uint32_t fg32 = text_colors[fg] * 0x01010101u;
+	uint32_t bg32 = text_colors[bg] * 0x01010101u;
+	return bg32 ^ ((fg32 ^ bg32) & PixelMaskTable[data][half]);
+}
+
+// Built through the same union the renderer's output word uses, so the
+// byte order is correct by construction rather than by assuming an
+// endianness here.
+static void init_pixel_mask_table(void)
+{
+	for (int d = 0; d < 256; ++d) {
+		TextColorEntry e;
+
+		e.a.a = (d & 0x80) ? 0xff : 0x00;
+		e.a.b = (d & 0x40) ? 0xff : 0x00;
+		e.a.c = (d & 0x20) ? 0xff : 0x00;
+		e.a.d = (d & 0x10) ? 0xff : 0x00;
+		PixelMaskTable[d][0] = e.b;
+
+		e.a.a = (d & 0x08) ? 0xff : 0x00;
+		e.a.b = (d & 0x04) ? 0xff : 0x00;
+		e.a.c = (d & 0x02) ? 0xff : 0x00;
+		e.a.d = (d & 0x01) ? 0xff : 0x00;
+		PixelMaskTable[d][1] = e.b;
 	}
-	return entry.b;
 }
 
 // Macro to access TextColorTable - uses compute on RP2350, direct access on desktop
@@ -211,11 +242,11 @@ static TextColorEntry TextColorTable[16][16][256][2];
 static void init_text_color_table(uint8_t *colors)
 {
 #if USE_DYNAMIC_TEXT_COLOR
-	// For RP2350: just save the color palette for on-the-fly computation
-	printf("Using dynamic text color computation (no TextColorTable)\n");
+	// For RP2350: save the palette and build the 2 KB pixel mask table
 	for (int i = 0; i < 16; i++) {
 		text_colors[i] = colors[i];
 	}
+	init_pixel_mask_table();
 #else
 	// For desktop: fill the 512KB lookup table
 	for (int i = 0; i < 16; i++) {
