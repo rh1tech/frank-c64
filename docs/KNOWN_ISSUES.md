@@ -87,6 +87,21 @@ The one observation that still stands unambiguously: a build showed
 `READY.` and then went black ~100 s later in the same power cycle, and
 the core was found in `isr_hardfault` with `CFSR = UNDEFINSTR`.
 
+### Soak at 504 MHz: clean
+
+The board's real target is 504 MHz, so that is where the soak was run —
+both halves at 504 MHz, `SRAM_HOT_PATH=ON`, `PSRAM_SPEED=133`,
+`VREG_VOLTAGE_1_65`:
+
+**15 minutes continuous at the BASIC prompt, no fault, no reset.** The
+emulator kept running throughout — verified both by capture and by
+reading the profiler's accumulators live over SWD.
+
+That is the configuration the fault was originally attributed to, at a
+*higher* clock than it was originally seen at. Combined with the
+non-reproduction at 378 MHz, the case for `SRAM_HOT_PATH` being unsafe
+has not held up.
+
 ### Leading hypothesis now: marginal overclock, not a code bug
 
 An intermittent fault that appeared during a long session of repeated

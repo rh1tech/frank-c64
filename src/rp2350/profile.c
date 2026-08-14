@@ -132,12 +132,32 @@ void prof_report(void)
      * itself, the disk UI, interrupts landing on core 0. */
     uint32_t other_us = (frame_us > parts_total) ? (frame_us - parts_total) : 0;
 
+    /*
+     * PROF_AUDIO is a WAIT, not work.
+     *
+     * sid_i2s_update() blocks until the I2S DMA has drained, which is
+     * what paces the emulator to real time. Measured at 504 MHz it is
+     * ~86% of the frame, dwarfing everything else. Reporting it in the
+     * same total as the emulation buckets made the overlay's frame
+     * figure and its per-bucket figures disagree by an order of
+     * magnitude, and cost real time to unpick.
+     *
+     * So "emu" is the number that answers "how much room is left":
+     * the work the emulator actually does, excluding the wait it does
+     * afterwards. The frame figure keeps its original meaning.
+     */
+    uint32_t emu_us = part_us[PROF_VIC] + part_us[PROF_CPU]
+                    + part_us[PROF_SID] + part_us[PROF_CIA]
+                    + part_us[PROF_1541] + part_us[PROF_INPUT]
+                    + other_us;
+
     /* fps to one decimal without dragging in float printf. */
     uint32_t fps_x10 = (uint32_t)(((uint64_t)n * 10000000u) / span);
 
-    printf("[prof] %lu.%lufps frame %luus (worst %lu) | "
-           "vic %lu cpu %lu sid %lu cia %lu d1541 %lu in %lu aud %lu other %lu\n",
+    printf("[prof] %lu.%lufps emu %luus frame %luus (worst %lu) | "
+           "vic %lu cpu %lu sid %lu cia %lu d1541 %lu in %lu aud(wait) %lu other %lu\n",
            (unsigned long)(fps_x10 / 10), (unsigned long)(fps_x10 % 10),
+           (unsigned long)emu_us,
            (unsigned long)frame_us, (unsigned long)worst_us,
            (unsigned long)part_us[PROF_VIC],
            (unsigned long)part_us[PROF_CPU],
@@ -149,10 +169,11 @@ void prof_report(void)
            (unsigned long)other_us);
 
     snprintf(overlay_l0, sizeof(overlay_l0),
-             "%lu.%luFPS %lu.%luMS WORST %lu.%luMS",
+             "%lu.%luFPS EMU %lu.%luMS WAIT %lu.%luMS",
              (unsigned long)(fps_x10 / 10), (unsigned long)(fps_x10 % 10),
-             (unsigned long)(frame_us / 1000), (unsigned long)((frame_us % 1000) / 100),
-             (unsigned long)(worst_us / 1000), (unsigned long)((worst_us % 1000) / 100));
+             (unsigned long)(emu_us / 1000), (unsigned long)((emu_us % 1000) / 100),
+             (unsigned long)(part_us[PROF_AUDIO] / 1000),
+             (unsigned long)((part_us[PROF_AUDIO] % 1000) / 100));
 
     snprintf(overlay_l1, sizeof(overlay_l1),
              "VIC%lu CPU%lu SID%lu CIA%lu D%lu OTH%lu",

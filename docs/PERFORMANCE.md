@@ -10,6 +10,44 @@ FRANK Core 2 master (RP2350B) at 378 MHz, flash ceiling 66 MHz, PSRAM
 133 MHz, HDMI 640x480, Frodo Lite. Flashed over SWD, captured through an
 HDMI-to-USB dongle.
 
+## At 504 MHz, the board's real target
+
+**Workload: the BASIC "READY." screen, idle. `SRAM_HOT_PATH=ON`.**
+
+| Bucket | 378 MHz | 504 MHz |
+|---|---|---|
+| CPU (6510) | 2108 | 1593 |
+| VIC-II | 762 | 566 |
+| SID | 701 | 524 |
+| CIA1 + CIA2 | 48 | 36 |
+| 1541 | 0 | 0 |
+| other | 151 | 113 |
+| **emulation work** | **3770 µs** | **2832 µs** |
+
+3770 / 2832 = 1.33, against a clock ratio of 504 / 378 = 1.33. The
+measurements scale exactly with the clock, which is a useful check that
+the profiler is measuring what it claims to.
+
+**Emulation uses 2.8 ms of a 20 ms PAL frame at 504 MHz — about 14%
+utilisation, roughly 7x headroom.** That is the number accurate mode
+depends on.
+
+### Careful: the frame total is not all work
+
+The profiler's frame figure includes `sid_i2s_update()`, which **blocks**
+until the I2S DMA has drained — that wait is what paces the emulator to
+real time. Measured at 504 MHz it is ~17 ms of the 20 ms frame, about 86%
+of it, and raw `prof_acc` confirms it: 192M cycles against ~31M for every
+emulation bucket combined.
+
+Reporting that wait in the same total as the work made the overlay's
+frame figure and its per-bucket figures disagree by an order of
+magnitude. The profiler now reports `EMU` (work) and `WAIT` (the audio
+block) separately, and `emu` is the figure to quote for headroom. Earlier
+revisions of this document said "3.8 ms of a 20 ms budget" at 378 MHz
+without drawing that distinction; it happened to be nearly right there
+because the wait was small at that clock, but the reasoning was not.
+
 ## Baseline: where the frame goes
 
 **Workload: the BASIC "READY." screen, idle.**
