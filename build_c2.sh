@@ -24,11 +24,9 @@ set -e
 
 CPU_SPEED="${CPU_SPEED:-378}"
 PSRAM_SPEED="${PSRAM_SPEED:-133}"
-# Defaults to 1 — the SID offload does not work yet (HELLO and CONFIG
-# complete, but no LINK_OP_FRAME exchange ever does, and enabling it
-# leaves the master with a black screen). Build the offload explicitly
-# with C2_LOCAL_SOUND=0 once that is fixed.
-C2_LOCAL_SOUND="${C2_LOCAL_SOUND:-1}"
+# The offload is on by default. C2_LOCAL_SOUND=1 builds the control
+# image, with the SID rendered on the master, for A/B comparison.
+C2_LOCAL_SOUND="${C2_LOCAL_SOUND:-0}"
 CLEAN="${CLEAN:-0}"
 
 # Locate the Pico SDK. An exported PICO_SDK_PATH wins, but only if it

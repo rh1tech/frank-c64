@@ -13,13 +13,40 @@ compiles to exactly what it does today.
 | Phase | State |
 |---|---|
 | Board bring-up, link imported, both halves build and flash | done |
-| Master-side event capture and the per-frame exchange | not started |
-| Slave-side renderer | not started |
+| Master-side event capture and the per-frame exchange | **working** |
+| Slave-side renderer | **working** |
+| Audio verified by ear or by capture | not done |
 | Cycle-exact SID | not started |
 
-`LINK_OP_FRAME` is served today but returns silence. That split is
-deliberate: it lets the wire be proven on hardware before any audio bug
-can be blamed on it.
+### Measured on hardware
+
+Both halves at 504 MHz, idle BASIC screen, `SRAM_HOT_PATH=ON`:
+
+| | SID on master | SID on slave |
+|---|---|---|
+| Emulation work per frame | 2.8 ms | **2.5 ms** |
+| SID bucket | 523 µs | **181 µs** (the exchange) |
+| VIC | 566 µs | 563 µs |
+| CPU | 1593 µs | 1589 µs |
+
+**342 µs per frame recovered, about 12% of emulation work**, for one
+frame of added audio latency. The two builds differ only in
+`C2_LOCAL_SOUND`, so this is a controlled comparison on the same board —
+which is the only honest way to claim the split is a net win.
+
+Link behaviour over the same run:
+
+- 49.6 exchanges per second, exactly PAL rate
+- slave render time 483 µs per frame
+- master stalled 234 µs in the exchange
+- 2 failures, 3 recoveries — the reprobe path works
+- 0 bad frames, 0 event-list overflows
+
+**Not yet verified: that it sounds right.** The workload above is the
+BASIC prompt, which is silent — `ev 0`, no SID register writes at all. A
+tune has never been played through the offloaded path. Everything
+measured so far says the plumbing works; nothing yet says the audio is
+correct.
 
 ## Why the seam is at the renderer, not at $D400
 

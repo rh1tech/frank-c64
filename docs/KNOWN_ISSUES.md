@@ -153,57 +153,28 @@ mdw 0x400d8000 8    # r0 r1 r2 r3 r12 lr PC xPSR
 mdw 0xE000ED28 2    # CFSR HFSR
 ```
 
-## 2. C2 SID offload: the link comes up once, then never recovers
+## 2. C2 SID offload — RESOLVED
 
-**Status: open, and now precisely characterised. The default C2 build is
-`C2_LOCAL_SOUND=1` because of it.**
+The slave was panicking with "Out of memory" inside `slave_sid_config()`,
+on `Prefs p = ThePrefs;` — a copy that deep-copies five `std::string`
+members. On a core with no debugger attached `panic()` is a breakpoint
+that escalates to lockup: no console, no USB enumeration, and a master
+whose every HELLO times out against a slave that looks simply absent.
 
-Re-tested at 504 MHz against a master that is otherwise stable (issue 1
-did not reproduce). The emulator itself is unaffected — the C64 boots and
-runs normally, silently, which is the intended "failure is silent, not
-fatal" behaviour.
+The copy bought nothing and was removed. The link now runs at 49.6
+exchanges per second with the offload measurably ahead of local
+rendering — see docs/C2_SID_SPLIT.md.
 
-Counters read over SWD after a clean flash:
+What made this hard to find was the absence of any signal: with no
+console on either half, a panicked slave and an unplugged slave are
+indistinguishable from the master. The fix for that is now in the tree —
+each `go_offline()` records a `link_fail_t`, and recovery counts its
+attempts, doorbell timeouts and HELLO failures separately, all readable
+with one `mdw` over SWD.
 
-| Symbol | Value | Meaning |
-|---|---|---|
-| `initialised` | 1 | `link_master_init()` ran |
-| `online` | 0 | link is down now |
-| `link_failures` | **1** | something called `go_offline()` |
-| `link_recoveries` | 0 | reprobe has never succeeded |
-| `link_exchanges` | 0 | no frame exchange ever completed |
-
-`go_offline()` is only reachable from a path that first checks `online`,
-and `online` is only set true by `link_master_init()` (on a successful
-HELLO) or by a recovery, of which there have been none. So the sequence
-is unambiguous:
-
-1. `LINK_OP_HELLO` **succeeds** at init — transport, PIO programs,
-   doorbells and pin map are all proven working.
-2. The very next exchange (`CONFIG`, or the first `FRAME`) **fails**,
-   taking the link offline and counting the single failure.
-3. `link_master_reprobe()` never re-establishes it.
-
-So there are two distinct things to fix, and step 1 is not one of them.
-The wire works. What fails is the first exchange after HELLO, and
-separately, recovery does not recover.
-
-Next: instrument which call in `link_master_frame()` /
-`link_master_send_config()` returns false — each `go_offline()` call site
-already passes a distinct reason string, so recording the last reason in
-a variable readable over SWD would identify the failing phase directly.
-
-Build the offload explicitly with `C2_LOCAL_SOUND=0 ./build_c2.sh`.
-
-### Diagnostic trap worth knowing
-
-A master sitting in the bootrom (PC below `0x10000000`) still has RAM
-from its previous run, and `.bss` reads back as plausible-looking
-garbage — single-byte statics at the end of `.bss` looked exactly like
-memory corruption. After a clean reflash the same addresses read 0.
-**Check the core is actually running your firmware before drawing
-conclusions from RAM**, and note that `reset run` over SWD did not
-reliably start this firmware where a full `program verify reset` did.
+**Still unverified: that the offloaded audio sounds correct.** Every
+measurement so far was taken at the BASIC prompt, which writes no SID
+registers at all (`ev 0`).
 
 ## 3. `pop.crt` fails to start
 

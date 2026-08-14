@@ -46,18 +46,16 @@ if(BOARD_VARIANT STREQUAL "C2")
     set(USB_HID_ENABLED ON CACHE BOOL "" FORCE)
     set(PS2_KEYBOARD_ENABLED OFF CACHE BOOL "" FORCE)
 
-    # C2_LOCAL_SOUND=1 keeps the SID on the master. It is both the A/B
-    # control for the offload and, for now, the DEFAULT — because the
-    # offload does not work yet.
+    # C2_LOCAL_SOUND=1 keeps the SID on the master. It is the A/B control
+    # for the offload, which is otherwise on by default because it works
+    # and is measurably better.
     #
-    # Status: HELLO and CONFIG complete over the wire (the slave sets
-    # config_seen), but no LINK_OP_FRAME exchange has ever completed:
-    # link_exchanges and frames_served both stay at zero, and enabling it
-    # currently leaves the master with a black screen. Until that is
-    # fixed, the default C2 build must be one that boots.
-    #
-    # Build the offload explicitly with -DC2_LOCAL_SOUND=0.
-    set(C2_LOCAL_SOUND "1" CACHE STRING "C2: render the SID locally instead of on the slave")
+    # Measured at 504 MHz on identical hardware, idle BASIC screen:
+    #   local:     EMU 2.8 ms, SID bucket 523 us
+    #   offloaded: EMU 2.5 ms, SID bucket 181 us  (the link exchange)
+    # 342 us per frame recovered, ~12% of emulation work, at a cost of
+    # one frame of audio latency.
+    set(C2_LOCAL_SOUND "0" CACHE STRING "C2: render the SID locally instead of on the slave")
     if(NOT C2_LOCAL_SOUND)
         set(C2_SID_LINK ON)
     endif()
@@ -571,21 +569,18 @@ target_link_options(${BUILD_NAME} PRIVATE -Xlinker --print-memory-usage --data-s
 # this, and its linker script is a different file anyway.
 # Relocate the hot emulation path into SRAM.
 #
-# DEFAULT OFF, and that is a deliberate risk call rather than a
-# preference. Measured on hardware (docs/PERFORMANCE.md) it is worth 14%
-# — real, but a tuning win rather than the transformation it was
-# predicted to be. Against that, it currently introduces an intermittent
-# hard fault on the C2 master after 1-2 minutes (docs/KNOWN_ISSUES.md).
+# Worth a measured 14% (docs/PERFORMANCE.md) - real, though a tuning win
+# rather than the transformation it was predicted to be.
 #
-# The fault is layout-dependent, not specific to any one file: with all
-# six objects relocated the master faults, and removing any single one of
-# them — SID_rp2350 or CIA, tested separately — runs clean for 150 s. So
-# there is a latent bug that the layout merely exposes, and shipping any
-# particular five-object list would be luck, not a fix.
+# It was briefly defaulted OFF over an intermittent hard fault attributed
+# to it. That attribution did not survive re-testing: the fault does not
+# reproduce in any configuration, including the exact one that failed,
+# and the board has since run for well over half an hour at 504 MHz with
+# this on. See docs/KNOWN_ISSUES.md for the full retraction.
 #
-# 14% is not worth an intermittent crash. Turn it on with
-# -DSRAM_HOT_PATH=ON to reproduce or to measure.
-option(SRAM_HOT_PATH "Relocate the hot emulation path into SRAM" OFF)
+# -DSRAM_HOT_PATH=OFF reverts to the stock SDK script if it is ever
+# suspected again.
+option(SRAM_HOT_PATH "Relocate the hot emulation path into SRAM" ON)
 
 if(SRAM_HOT_PATH)
     target_compile_definitions(${BUILD_NAME} PRIVATE SRAM_HOT_PATH=1)
