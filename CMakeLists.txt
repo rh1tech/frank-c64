@@ -23,8 +23,45 @@ set(FIRMWARE_VERSION "v1.05" CACHE STRING "Firmware version string")
 # Set board to Pico 2 (RP2350)
 set(PICO_BOARD pico2 CACHE STRING "Board type")
 
-# Board configuration variant (M1, M2, PC or Z0)
-set(BOARD_VARIANT "M1" CACHE STRING "Board variant: M1, M2 or PC")
+# Board configuration variant (M1, M2, C2, PC or Z0)
+set(BOARD_VARIANT "M1" CACHE STRING "Board variant: M1, M2, C2, PC or Z0")
+
+# FRANK Core 2: dual RP2350. This tree builds the master (U3, RP2350B);
+# slave/ builds the other half. Both must be flashed.
+#
+# The stock pico2 board definition declares PICO_RP2350A 1, which caps
+# NUM_BANK0_GPIOS at 30 and switches off PIO's movable GPIO window. The
+# master drives the link on GPIO20..43, the WS2812 on GPIO46 and PSRAM CS
+# on GPIO47, so it needs the B-package definition or those pins silently
+# alias down into the 0..29 range — a link that looks wired and reads
+# garbage.
+if(BOARD_VARIANT STREQUAL "C2")
+    set(PICO_BOARD_HEADER_DIRS ${CMAKE_CURRENT_LIST_DIR}/boards CACHE PATH "" FORCE)
+    set(PICO_BOARD "frank_core2_master" CACHE STRING "Board type" FORCE)
+
+    # Not choices on this board: HDMI is hardwired, and GPIO20..43 being
+    # the link means there is no PS/2 header and no NES pad header, so USB
+    # HID is the only input path.
+    set(VIDEO_TYPE "HDMI" CACHE STRING "" FORCE)
+    set(USB_HID_ENABLED ON CACHE BOOL "" FORCE)
+    set(PS2_KEYBOARD_ENABLED OFF CACHE BOOL "" FORCE)
+
+    # C2_LOCAL_SOUND=1 keeps the SID on the master. It is both the A/B
+    # control for the offload and, for now, the DEFAULT — because the
+    # offload does not work yet.
+    #
+    # Status: HELLO and CONFIG complete over the wire (the slave sets
+    # config_seen), but no LINK_OP_FRAME exchange has ever completed:
+    # link_exchanges and frames_served both stay at zero, and enabling it
+    # currently leaves the master with a black screen. Until that is
+    # fixed, the default C2 build must be one that boots.
+    #
+    # Build the offload explicitly with -DC2_LOCAL_SOUND=0.
+    set(C2_LOCAL_SOUND "1" CACHE STRING "C2: render the SID locally instead of on the slave")
+    if(NOT C2_LOCAL_SOUND)
+        set(C2_SID_LINK ON)
+    endif()
+endif()
 
 # Video output type (VGA or HDMI)
 set(VIDEO_TYPE "VGA" CACHE STRING "Video output: VGA or HDMI")
@@ -62,6 +99,8 @@ else()
         SET(BUILD_NAME "PCp2-${BUILD_NAME}")
     elseif(BOARD_VARIANT STREQUAL "Z0")
         SET(BUILD_NAME "z0p2-${BUILD_NAME}")
+    elseif(BOARD_VARIANT STREQUAL "C2")
+        SET(BUILD_NAME "c2m-${BUILD_NAME}")   # "c2m" = Core 2 master half
     else()  # M2
         SET(BUILD_NAME "m2p2-${BUILD_NAME}")
     endif()
@@ -124,6 +163,26 @@ option(PS2_KEYBOARD_ENABLED "Enable PS/2 keyboard input" ON)
 
 # Verbose debug logging toggle
 option(DEBUG_LOGS_ENABLED "Enable verbose debug logging" OFF)
+
+# Per-subsystem frame profiler. Prints one line per second and draws an
+# overlay on the emulated screen. Needs a console: pair with
+# -DUSB_HID_ENABLED=OFF (CDC) or -DUART_ENABLED=ON.
+option(PROFILE "Enable the per-subsystem frame profiler" OFF)
+
+# Unattended benchmark hooks. The disk browser needs F10 on a physical
+# keyboard, so without these a scripted measurement can only ever profile
+# the BASIC prompt — which is a far lighter workload than a real game.
+#
+#   -DAUTOSTART=/c64/TURRI2D0.D64   load this file a couple of seconds in
+#   -DAUTOSTART_RUN=400             then type RUN at this frame (D64 needs it:
+#                                   LOAD"*",8,1 fills the 10-byte keyboard
+#                                   buffer exactly, leaving no room for RUN)
+#   -DAUTOSTART_FIRE=900            after N frames, pulse fire periodically
+#                                   to get past title and menu screens
+set(AUTOSTART "" CACHE STRING "Path on SD to load automatically at boot")
+set(AUTOSTART_RUN "" CACHE STRING "Frame at which to type RUN")
+set(AUTOSTART_FIRE "" CACHE STRING "Pulse joystick fire after this many frames")
+set(AUTOSTART_DELAY_FRAMES "150" CACHE STRING "Frames to wait before autostarting")
 # debug line (to connect other pico for this)
 option(UART_ENABLED "Enable USB HID Host for keyboard/gamepad" OFF)
 
@@ -141,7 +200,35 @@ message(STATUS "I2S Audio: DATA=${I2S_DATA_PIN}, CLK_BASE=${I2S_CLOCK_PIN_BASE}"
 include(pico_sdk_import.cmake)
 
 set(OUTPUT_DIR "${CMAKE_SOURCE_DIR}/bin/${CMAKE_BUILD_TYPE}")
+
+# The UF2 lands here, and release.sh collects it from here. Note this is
+# genuinely the *archive* directory, not a typo: pico_add_extra_outputs
+# derives the UF2 path from the target's ARCHIVE_OUTPUT_DIRECTORY
+# (pico-sdk tools/CMakeLists.txt:578), so moving this moves the release
+# artifacts with it.
 set(CMAKE_ARCHIVE_OUTPUT_DIRECTORY "${OUTPUT_DIR}")
+
+# Static libraries, however, must NOT be shared between build
+# directories. They used to land in ${OUTPUT_DIR} too, so configuring a
+# second variant and building it overwrote libdrivers.a and libps2kbd.a
+# in place, and the next build of the first variant linked against the
+# *other* board's drivers. It surfaces as a pile of undefined references
+# to psram_init and graphics_* — a link error with nothing to do with
+# the change being built. With two halves to build for C2 this would
+# happen constantly.
+#
+# Applied per-target below, once each library exists, so the executable
+# keeps the shared directory the SDK wants for the UF2.
+set(EMU_LIB_DIR "${CMAKE_BINARY_DIR}/lib")
+
+function(frank_keep_archive_local)
+    foreach(tgt ${ARGN})
+        if(TARGET ${tgt})
+            set_target_properties(${tgt} PROPERTIES
+                ARCHIVE_OUTPUT_DIRECTORY "${EMU_LIB_DIR}")
+        endif()
+    endforeach()
+endfunction()
 
 project(${BUILD_NAME} C CXX ASM)
 set(CMAKE_C_STANDARD 11)
@@ -150,16 +237,38 @@ set(CMAKE_CXX_STANDARD 20)
 pico_sdk_init()
 
 # Copy driver subdirectories from murmapple structure
-add_subdirectory(drivers/ps2kbd)
 add_subdirectory(drivers/fatfs)
 add_subdirectory(drivers/sdcard)
 add_subdirectory(drivers/usbhid)
 
+# The PS/2 keyboard and NES pad headers do not exist on C2 — those GPIOs
+# are the inter-processor link — and the PS/2 driver would want a PIO
+# instance the link needs, since bus B reaches GPIO39 and only an
+# instance given the upper GPIO window can address it.
+if(PS2_KEYBOARD_ENABLED)
+    add_subdirectory(drivers/ps2kbd)
+endif()
+
+if(BOARD_VARIANT STREQUAL "C2")
+    set(NESPAD_ENABLED OFF)
+else()
+    set(NESPAD_ENABLED ON)
+endif()
+
+# The inter-processor link, C2 only. slave/CMakeLists.txt links the same
+# library, which is what stops the wire protocol drifting between halves.
+if(C2_SID_LINK)
+    add_subdirectory(link)
+endif()
+
 # Collect driver sources based on configuration
 set(DRIVER_SOURCES
-    drivers/nespad/nespad.c
     drivers/audio.c
 )
+
+if(NESPAD_ENABLED)
+    list(APPEND DRIVER_SOURCES drivers/nespad/nespad.c)
+endif()
 
 if (PSRAM_SPEED)
     list(APPEND DRIVER_SOURCES
@@ -178,6 +287,10 @@ endif()
 
 # Create a library for drivers
 add_library(drivers ${DRIVER_SOURCES})
+
+# Every static library in the build keeps its archive inside the build
+# tree; only the executable's artifacts are shared. See EMU_LIB_DIR.
+frank_keep_archive_local(drivers ps2kbd fatfs sdcard usbhid link)
 
 # Generate PIO header for audio I2S (must be after add_library)
 pico_generate_pio_header(drivers ${CMAKE_CURRENT_LIST_DIR}/drivers/audio_i2s.pio)
@@ -206,6 +319,17 @@ target_link_libraries(drivers
     hardware_pwm
 )
 
+# C2-only sources: the master's half of the SID seam. On every other
+# board these do not exist and SID_rp2350.cpp's DigitalRenderer is used
+# unchanged.
+set(C2_SOURCES "")
+if(C2_SID_LINK)
+    list(APPEND C2_SOURCES
+        src/rp2350/link_master.c
+        src/rp2350/sid_link.cpp
+    )
+endif()
+
 # Frodo4 C64 Emulator sources
 add_executable(${BUILD_NAME}
     # RP2350 Platform layer
@@ -221,6 +345,8 @@ add_executable(${BUILD_NAME}
     src/rp2350/disk_ui.c
     src/rp2350/startscreen.c
     src/rp2350/fatfs_stdio.c
+    src/rp2350/profile.c
+    ${C2_SOURCES}
 
     # Frodo4 emulator core (C++) - full emulation
     src/CPUC64.cpp
@@ -257,6 +383,22 @@ target_include_directories(${BUILD_NAME} PRIVATE
     src
     src/rp2350
     drivers
+)
+
+# Stack size.
+#
+# The SDK defaults to 2 KB per core while SCRATCH_X and SCRATCH_Y are
+# 4 KB each, so half of each is simply unused. That matters here because
+# pico_runtime_init installs an MPU stack guard at __StackBottom: an
+# overflow is not a silent corruption but a fault, and it surfaces at the
+# *prologue* of whichever function happened to push next — which reads
+# like a wild jump into that function rather than like a stack problem.
+#
+# Frodo's per-line call chain (run loop -> chip EmulateLine -> renderer)
+# plus a profiling build's snprintf is deep enough to matter.
+target_compile_definitions(${BUILD_NAME} PRIVATE
+    PICO_STACK_SIZE=0x1000
+    PICO_CORE1_STACK_SIZE=0x1000
 )
 
 target_compile_definitions(${BUILD_NAME} PRIVATE
@@ -310,10 +452,43 @@ else()
     target_compile_definitions(${BUILD_NAME} PRIVATE ENABLE_PS2_KEYBOARD=0)
 endif()
 
+if(NESPAD_ENABLED)
+    target_compile_definitions(${BUILD_NAME} PRIVATE ENABLE_NESPAD=1)
+else()
+    target_compile_definitions(${BUILD_NAME} PRIVATE ENABLE_NESPAD=0)
+endif()
+
 if(DEBUG_LOGS_ENABLED)
     target_compile_definitions(${BUILD_NAME} PRIVATE ENABLE_DEBUG_LOGS=1)
 else()
     target_compile_definitions(${BUILD_NAME} PRIVATE ENABLE_DEBUG_LOGS=0)
+endif()
+
+if(AUTOSTART)
+    target_compile_definitions(${BUILD_NAME} PRIVATE
+        AUTOSTART_PATH="${AUTOSTART}"
+        AUTOSTART_DELAY_FRAMES=${AUTOSTART_DELAY_FRAMES})
+    message(STATUS "Autostart: ${AUTOSTART} after ${AUTOSTART_DELAY_FRAMES} frames")
+endif()
+if(AUTOSTART_RUN)
+    target_compile_definitions(${BUILD_NAME} PRIVATE AUTOSTART_RUN_FRAMES=${AUTOSTART_RUN})
+    message(STATUS "Autostart: RUN at frame ${AUTOSTART_RUN}")
+endif()
+if(AUTOSTART_FIRE)
+    target_compile_definitions(${BUILD_NAME} PRIVATE AUTOSTART_FIRE=${AUTOSTART_FIRE})
+    message(STATUS "Autostart: pulsing fire after frame ${AUTOSTART_FIRE}")
+endif()
+
+if(PROFILE)
+    target_compile_definitions(${BUILD_NAME} PRIVATE PROFILE_ENABLED=1)
+    if(USB_HID_ENABLED AND NOT UART_ENABLED)
+        message(WARNING
+            "PROFILE is on but USB HID owns the USB port and UART is off — "
+            "the profiler has no console. Add -DUSB_HID_ENABLED=OFF or -DUART_ENABLED=ON.")
+    endif()
+    message(STATUS "Frame profiler ENABLED")
+else()
+    target_compile_definitions(${BUILD_NAME} PRIVATE PROFILE_ENABLED=0)
 endif()
 
 # Optimization for maximum performance on RP2350
@@ -338,11 +513,29 @@ target_link_libraries(${BUILD_NAME}
     hardware_vreg
     hardware_spi
     drivers
-    ps2kbd
     sdcard
     fatfs
     usbhid
 )
+
+if(PS2_KEYBOARD_ENABLED)
+    target_link_libraries(${BUILD_NAME} ps2kbd)
+endif()
+
+if(C2_SID_LINK)
+    target_link_libraries(${BUILD_NAME} link)
+    target_compile_definitions(${BUILD_NAME} PRIVATE C2_SID_LINK=1)
+    # Debug knob: compile and link the link code but never bring it up.
+    # Separates "the new code is present" from "the new code ran", which
+    # is the first split worth making when the master stops booting.
+    if(C2_LINK_NO_INIT)
+        target_compile_definitions(${BUILD_NAME} PRIVATE C2_LINK_NO_INIT=1)
+        message(STATUS "C2: link built but NOT initialised (debug)")
+    endif()
+    message(STATUS "C2: SID offloaded to the slave (build slave/ too)")
+elseif(BOARD_VARIANT STREQUAL "C2")
+    message(STATUS "C2: C2_LOCAL_SOUND — SID stays on the master")
+endif()
 
 # USB CDC stdio: enabled for debugging, but disabled when USB HID is enabled
 # (USB port can only be Host OR Device, not both)
@@ -365,3 +558,43 @@ endif()
 pico_add_extra_outputs(${BUILD_NAME})
 
 target_link_options(${BUILD_NAME} PRIVATE -Xlinker --print-memory-usage --data-sections)
+
+# Relocate the hot emulation path into SRAM.
+#
+# Without this the whole emulator executes from XIP flash at
+# FLASH_MAX_FREQ_MHZ behind an 8 KB cache, while a third of SRAM sits
+# unused. memmap.ld is the SDK's rp2350 memmap_default.ld plus three
+# marked hunks; see the comments there and in src/rp2350/ram_placement.h.
+#
+# RP2040 keeps the stock script: at 92% SRAM used it has nowhere to put
+# this, and its linker script is a different file anyway.
+# Relocate the hot emulation path into SRAM.
+#
+# DEFAULT OFF, and that is a deliberate risk call rather than a
+# preference. Measured on hardware (docs/PERFORMANCE.md) it is worth 14%
+# — real, but a tuning win rather than the transformation it was
+# predicted to be. Against that, it currently introduces an intermittent
+# hard fault on the C2 master after 1-2 minutes (docs/KNOWN_ISSUES.md).
+#
+# The fault is layout-dependent, not specific to any one file: with all
+# six objects relocated the master faults, and removing any single one of
+# them — SID_rp2350 or CIA, tested separately — runs clean for 150 s. So
+# there is a latent bug that the layout merely exposes, and shipping any
+# particular five-object list would be luck, not a fix.
+#
+# 14% is not worth an intermittent crash. Turn it on with
+# -DSRAM_HOT_PATH=ON to reproduce or to measure.
+option(SRAM_HOT_PATH "Relocate the hot emulation path into SRAM" OFF)
+
+if(SRAM_HOT_PATH)
+    target_compile_definitions(${BUILD_NAME} PRIVATE SRAM_HOT_PATH=1)
+else()
+    target_compile_definitions(${BUILD_NAME} PRIVATE SRAM_HOT_PATH=0)
+endif()
+
+if(NOT PICO_BOARD STREQUAL "pico" AND SRAM_HOT_PATH)
+    pico_set_linker_script(${BUILD_NAME} ${CMAKE_CURRENT_LIST_DIR}/memmap.ld)
+    message(STATUS "Hot emulation path relocated to SRAM (memmap.ld)")
+elseif(NOT PICO_BOARD STREQUAL "pico")
+    message(STATUS "Hot emulation path left in XIP flash (SRAM_HOT_PATH=OFF)")
+endif()

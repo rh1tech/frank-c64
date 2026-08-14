@@ -1,0 +1,136 @@
+# Measured performance
+
+Numbers from the on-screen profiler (`cmake -DPROFILE=ON`), read off the
+HDMI output. Every figure is microseconds of work per emulated frame,
+averaged over one second, on real hardware.
+
+## Rig
+
+FRANK Core 2 master (RP2350B) at 378 MHz, flash ceiling 66 MHz, PSRAM
+133 MHz, HDMI 640x480, Frodo Lite. Flashed over SWD, captured through an
+HDMI-to-USB dongle.
+
+## Baseline: where the frame goes
+
+**Workload: the BASIC "READY." screen, idle.**
+
+| Bucket | µs/frame | Share |
+|---|---|---|
+| CPU (6510) | 2108 | 56% |
+| VIC-II | 762 | 20% |
+| SID | 701 | 19% |
+| CIA1 + CIA2 | 48 | 1% |
+| 1541 | **0** | — |
+| everything else | 151 | 4% |
+| **total** | **3770** | of a 20000 µs PAL frame |
+
+Two things worth reading off this directly:
+
+**The 1541 costs nothing because it never runs.** `c64_run_frame()` in
+`src/rp2350/C64_rp2350.cpp` omits the `Emul1541Proc` branch that Frodo's
+own line loop has at `src/C64.cpp:807`, so `TheCPU1541` is never stepped
+even though `ThePrefs.Emul1541Proc` defaults to true. Disk access relies
+entirely on the DOS-level IEC trap. Anything that turns processor-level
+1541 emulation on will add a second 6502 to this table.
+
+**There is a lot of headroom.** 3.8 ms of a 20 ms budget is 19%
+utilisation. Frodo SC costs several times Frodo Lite, so accurate mode is
+plausible at 378 MHz and should be comfortable at 504 MHz — which is the
+main reason to believe Phase 5 is worth attempting.
+
+## Phase 1: relocating the hot path into SRAM
+
+Same workload, three builds, isolating the two halves of the change.
+`SRAM_HOT_PATH=OFF` reverts both.
+
+| | A: all in flash | B: ROMs in SRAM | C: ROMs + code in SRAM |
+|---|---|---|---|
+| Frame total | 4.4 ms | 4.3 ms | **3.8 ms** |
+| CPU | 2444 | 2389 | 2108 |
+| VIC | 884 | 850 | 762 |
+| SID | 743 | 743 | 701 |
+| CIA | 56 | 56 | 48 |
+| other | 193 | 196 | 151 |
+
+**Total gain: 14%.** Relocating the code is worth ~12%; relocating the
+KERNAL, BASIC and character ROMs is worth ~2% on top.
+
+> **`SRAM_HOT_PATH` now defaults to OFF.** The relocation triggers an
+> intermittent hard fault on the C2 master (docs/KNOWN_ISSUES.md #1).
+> 14% does not justify shipping an intermittent crash, so it is opt-in
+> until the underlying bug is found. These numbers were all measured with
+> it on, from a running machine, and remain valid.
+
+### This is much less than predicted, and the prediction was wrong
+
+The plan called this "the single largest win", reasoning that 224 KB of
+emulator was executing from XIP flash at 66 MHz behind an 8 KB cache
+while a third of SRAM sat unused, and estimating 1.3–2.0x.
+
+The argument was sound about the *arrangement* and wrong about the
+*consequence*. The RP2350's XIP cache handles this workload well: the
+6510 interpreter's hot loop and the KERNAL idle loop are a small working
+set, and once cached, flash residency costs little. A 14% gain for 90 KB
+of SRAM is still worth having — it is free at runtime and it buys frame
+budget for accurate mode — but it is a tuning win, not a transformation.
+
+The ROM result is the sharper correction. "Every instruction fetch with
+KERNAL banked in is an XIP read" is true and sounds decisive; it is worth
+2%. The same cache argument applies, and 8 KB of KERNAL is not a lot to
+keep resident.
+
+## Other workloads, and a surprise
+
+Loaded with `-DAUTOSTART=/c64/… -DAUTOSTART_RUN=400`, SRAM build:
+
+| Workload | Frame | VIC | CPU | SID | CIA |
+|---|---|---|---|---|---|
+| BASIC prompt, idle | 3.8 ms | 762 | 2108 | 701 | 48 |
+| Turrican II crack intro | 3.5 ms | 1228 | 1163 | 846 | 40 |
+| Mayhem in Monsterland intro | 3.5 ms | 1179 | 1300 | 813 | 47 |
+
+**Graphics-heavy screens cost less in total than the BASIC prompt**,
+which is the opposite of the obvious expectation. VIC rises by ~60% as
+expected, but CPU falls by ~45% and more than cancels it.
+
+The reason is that interpreter cost tracks the number of *instructions*
+executed, not the number of cycles. Cycles per frame are fixed at
+19,656 whatever runs. The KERNAL idle loop is a tight polling loop of
+2-3 cycle instructions, so it executes the most instructions per frame of
+anything the machine can do; game code with indexed and indirect
+addressing spends 4-6 cycles per instruction and therefore executes
+fewer. Badlines and sprite DMA push the same way, by taking cycles away
+from the CPU entirely.
+
+So the BASIC prompt is not the trivial workload it looks like — for this
+emulator it is close to the CPU-heavy case. That makes the Phase 1
+measurement above more representative than it first appeared, not less.
+
+### Caveat: still no in-game measurement
+
+All three workloads above are menus, prompts and intros. Getting into
+actual gameplay needs a keypress that the autostart hook has not managed
+to synthesise: pulsing joystick fire on both ports and SPACE in the key
+matrix leaves all the crack intros scrolling indefinitely. In-game
+sprite multiplexing is the one condition likely to push VIC materially
+higher than anything measured here, and it remains unmeasured.
+
+What does hold across every workload so far is the headroom: 3.5-4.4 ms
+of a 20 ms budget, so roughly 5x. That is the number Phase 5 depends on,
+and it is stable across all three.
+
+## Reproducing
+
+```sh
+cmake -S . -B build-prof -G Ninja -DBOARD_VARIANT=C2 -DCPU_SPEED=378 \
+      -DPSRAM_SPEED=133 -DPROFILE=ON -DSRAM_HOT_PATH=ON
+cmake --build build-prof -j8
+MASTER_ELF=$(ls build-prof/*.elf) ./flash_c2.sh master
+
+ffmpeg -f avfoundation -framerate 30 -video_size 640x480 -i "USB Video" \
+       -frames:v 1 -update 1 -y frame.png
+```
+
+The overlay's two lines are `<fps> <ms/frame> WORST <ms>` and the
+per-bucket microseconds. On boards where USB HID is not forced on, the
+same figures print once a second over USB CDC.
