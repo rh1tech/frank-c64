@@ -396,9 +396,10 @@ target_include_directories(${BUILD_NAME} PRIVATE
 #
 # Frodo's per-line call chain (run loop -> chip EmulateLine -> renderer)
 # plus a profiling build's snprintf is deep enough to matter.
+set(STACK_SIZE "0x1000" CACHE STRING "Per-core stack size in bytes")
 target_compile_definitions(${BUILD_NAME} PRIVATE
-    PICO_STACK_SIZE=0x1000
-    PICO_CORE1_STACK_SIZE=0x1000
+    PICO_STACK_SIZE=${STACK_SIZE}
+    PICO_CORE1_STACK_SIZE=${STACK_SIZE}
 )
 
 target_compile_definitions(${BUILD_NAME} PRIVATE

@@ -425,9 +425,9 @@ static void init_audio(void) {
  */
 void __attribute__((naked)) isr_hardfault(void) {
     __asm volatile(
-        "mov r0, lr\n"
-        "movs r1, #4\n"
-        "tst r0, r1\n"
+        "mov r1, lr\n"          /* EXC_RETURN, says which stack was used */
+        "movs r2, #4\n"
+        "tst r1, r2\n"
         "beq 1f\n"
         "mrs r0, psp\n"
         "b hard_fault_handler_c\n"
@@ -437,16 +437,35 @@ void __attribute__((naked)) isr_hardfault(void) {
     );
 }
 
-void hard_fault_handler_c(uint32_t *stack) {
-    // Stash the exception frame where it can be read back over SWD
-    // without guessing which stack it landed on:
-    //   mdw 0x400d8000 8   -> r0 r1 r2 r3 r12 lr PC xPSR
-    //   mdw 0x400d8020 4   -> CFSR HFSR MMFAR BFAR
-    // Scratch survives a reset, so a fault that reboots is still
-    // readable afterwards.
-    for (int i = 0; i < 8; i++) {
-        watchdog_hw->scratch[i] = stack[i];
-    }
+void hard_fault_handler_c(uint32_t *stack, uint32_t exc_return) {
+    // Stash enough to judge whether the frame is even trustworthy.
+    //
+    // The first version recorded only the eight stacked registers, and
+    // the first fault it caught reported xPSR = 0 with an odd PC - which
+    // is not a legitimate exception frame at all, so SP was already bad
+    // and the PC was meaningless. Chasing that PC cost a lot of time.
+    // Record the stack pointers and fault status alongside it, so the
+    // frame can be sanity-checked before anything is deduced from it:
+    // a real frame has xPSR bit 24 (T) set and an even PC.
+    //
+    //   mdw 0x400d8000 8
+    //     [0] EXC_RETURN  [1] MSP  [2] PSP  [3] CFSR
+    //     [4] HFSR        [5] stacked PC  [6] stacked xPSR  [7] stacked LR
+    //
+    // Scratch survives the reset that follows, so a fault that reboots
+    // is still readable afterwards.
+    uint32_t msp, psp;
+    __asm volatile("mrs %0, msp" : "=r"(msp));
+    __asm volatile("mrs %0, psp" : "=r"(psp));
+
+    watchdog_hw->scratch[0] = exc_return;
+    watchdog_hw->scratch[1] = msp;
+    watchdog_hw->scratch[2] = psp;
+    watchdog_hw->scratch[3] = *(volatile uint32_t *)0xE000ED28u;  // CFSR
+    watchdog_hw->scratch[4] = *(volatile uint32_t *)0xE000ED2Cu;  // HFSR
+    watchdog_hw->scratch[5] = stack[6];   // stacked PC
+    watchdog_hw->scratch[6] = stack[7];   // stacked xPSR
+    watchdog_hw->scratch[7] = stack[5];   // stacked LR
 
     // Blink LED or hang forever
 #ifdef PICO_DEFAULT_LED_PIN

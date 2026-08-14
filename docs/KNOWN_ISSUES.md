@@ -51,43 +51,84 @@ while the idle BASIC prompt faults reliably at around 100 s. Whatever the
 trigger is, it correlates with the SID being idle rather than with time
 alone — the faulting function is the SID renderer.
 
-### What the bisect established
+### It no longer reproduces, and the bisect below is not trustworthy
+
+**Read this before acting on anything else in this section.** Re-tested
+at HEAD, the fault does not occur in any configuration — including the
+exact one that failed repeatedly before:
+
+| Configuration | Result |
+|---|---|
+| `SRAM_HOT_PATH=ON`, 4 KB stacks | **stable, 7.5 min** |
+| `SRAM_HOT_PATH=ON`, original 2 KB stacks | **stable, 3 min** |
+| `SRAM_HOT_PATH=OFF` | stable, 3 min |
+
+That undermines the bisect that was originally recorded here:
 
 | Configuration | 150 s at the BASIC prompt |
 |---|---|
-| `SRAM_HOT_PATH=ON`, all six objects relocated | **faults** |
+| `SRAM_HOT_PATH=ON`, all six objects relocated | faulted |
 | `SRAM_HOT_PATH=ON`, `SID_rp2350.cpp` left in flash | stable |
 | `SRAM_HOT_PATH=ON`, `CIA.cpp` left in flash instead | stable |
-| `SRAM_HOT_PATH=OFF` | stable (3 min) |
 
-So it is **not** specific to the SID: removing any single object from the
-relocation list makes it go away. That rules out a bug in the SID
-renderer and points at something latent — most likely an out-of-bounds
-write — that the layout merely decides the victim of. Shipping any
-particular five-object list would be luck, not a fix.
+Those runs were almost certainly sampling an **intermittent** fault, not
+mapping a deterministic one, and the "removing any single object fixes
+it" conclusion does not survive the re-test. Two specific ways the
+original observations were weaker than they looked:
 
-### Hypotheses already ruled out
+- Several "black screen" captures were taken 20–25 s after flashing. The
+  start screen alone holds for 5 s and the SD scan follows, so a black
+  frame that early may simply be *before the emulator started* rather
+  than a crash.
+- Several openocd invocations used `-c halt` with no resume, which stops
+  HDMI by itself. At least one "no signal" reading was self-inflicted.
 
-- **Corrupted RAM code.** The bytes at the faulting address were read
-  back over SWD and are identical to the ELF.
+The one observation that still stands unambiguously: a build showed
+`READY.` and then went black ~100 s later in the same power cycle, and
+the core was found in `isr_hardfault` with `CFSR = UNDEFINSTR`.
+
+### Leading hypothesis now: marginal overclock, not a code bug
+
+An intermittent fault that appeared during a long session of repeated
+flashing and running, and that will not reproduce afterwards, fits a
+marginal timing condition better than a logic error — 378 MHz at 1.60 V
+with PSRAM at 133 MHz and flash at 66 MHz, quite possibly
+temperature-dependent. That would also explain why relocating code into
+SRAM appeared to matter: it changes what the QSPI flash is asked to do.
+
+Before spending more time on the software: run the same build at 252 MHz,
+and run a proper soak (30 min+) at 378 MHz from cold.
+
+### Hypotheses ruled out with evidence
+
+- **Corrupted RAM code.** The bytes at the address named by the captured
+  frame were read back over SWD and are identical to the ELF.
 - **A bad vtable entry.** `_ZTV15DigitalRenderer` holds `0x20016095` for
   `EmulateLine` — correct address, Thumb bit set.
-- **Stack overflow.** Doubling both stacks to 4 KB (`PICO_STACK_SIZE`)
-  changed nothing. The stacks are 2 KB by default while SCRATCH_X/Y are
-  4 KB each, so the increase was kept anyway.
+- **Stack overflow.** The fault occurred with 2 KB stacks and did *not*
+  occur with 2 KB stacks on re-test, so stack size does not decide it.
+  The increase to 4 KB is kept regardless: the SDK defaults to 2 KB while
+  SCRATCH_X and SCRATCH_Y are 4 KB each, so half of each was unused.
 - **Heap exhaustion.** `.heap` shows as 2048 bytes in `size -A`, but that
   is only the reserved minimum: `__HeapLimit` is set to the end of RAM,
   so the heap has ~180 KB.
 
 ### Next steps
 
-1. Treat it as an out-of-bounds write. A watchpoint over
-   `__emu_ram_text_start__` would catch the writer directly.
+1. **Soak first, before touching code.** 30 min at 378 MHz from cold,
+   then the same at 252 MHz. If it only appears when hot or only at the
+   higher clock, it is not a software bug.
 2. Reproduce on M1/M2 hardware to establish whether it is C2-specific.
-3. Note the captured exception frame is itself suspect — stacked
-   `xPSR = 0` and an odd stacked PC are not a legitimate frame, so SP was
-   probably already bad. Record MSP/PSP/EXC_RETURN alongside it before
-   trusting the PC.
+3. Do not trust a captured frame without checking it: a real one has
+   xPSR bit 24 (T) set and an even PC. The frame captured here had
+   `xPSR = 0` and an odd PC, meaning SP was already bad and the PC in it
+   was meaningless — a lot of time was spent chasing that address. The
+   handler now records EXC_RETURN, MSP, PSP, CFSR and HFSR alongside the
+   frame so this is checkable.
+4. Watchdog scratch **survives reset**, so a stale capture from an
+   earlier session reads exactly like a fresh one. Check that the
+   contents match the current handler's field layout before believing
+   them.
 
 The fault handler now captures the exception frame into watchdog scratch,
 so this is readable without stack archaeology:
