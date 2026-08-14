@@ -181,4 +181,19 @@ int sid_get_buffer_fill(void)
     return (int)fill;
 }
 
+/*
+ * Samples the ring can still take.
+ *
+ * The C2 link path needs this to size its request: samples the slave has
+ * rendered but the ring cannot hold are not spare audio. The slave has
+ * already advanced its renderer past them, so discarding one is skipping
+ * forward in the music rather than losing silence.
+ */
+int sid_get_buffer_free(void)
+{
+    int fill = sid_get_buffer_fill();
+    int room = (int)SID_RING_BUFFER_SIZE - 1 - fill;
+    return room > 0 ? room : 0;
+}
+
 }  // extern "C"

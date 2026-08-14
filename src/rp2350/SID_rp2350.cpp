@@ -55,6 +55,13 @@ enum {
 // Combined waveform tables
 #include "../SID_wave_tables.h"
 
+#if C2_SID_LINK
+// Defined in sid_link.cpp: the renderer that ships writes to the slave
+// instead of turning them into samples.
+class SIDRenderer;
+SIDRenderer *sid_link_create_renderer(MOS6581 *sid);
+#endif
+
 // RP2350 Audio configuration
 constexpr int SAMPLE_FREQ = 44100;          // Target sample frequency
 #ifdef NTSC
@@ -380,7 +387,15 @@ void MOS6581::open_close_renderer(int old_type, int new_type)
     delete the_renderer;
 
     if (new_type == SIDTYPE_DIGITAL_6581 || new_type == SIDTYPE_DIGITAL_8580) {
+#if C2_SID_LINK
+        // On FRANK Core 2 the renderer lives on the slave. This one
+        // captures writes and ships them; the loop below, which replays
+        // all 25 registers into a freshly created renderer, is what
+        // seeds the slave's state after a SID type change.
+        the_renderer = sid_link_create_renderer(this);
+#else
         the_renderer = new DigitalRenderer(this);
+#endif
     } else {
         the_renderer = nullptr;
     }
