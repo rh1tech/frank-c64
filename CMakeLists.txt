@@ -318,6 +318,12 @@ target_compile_definitions(drivers PRIVATE
     I2S_DATA_PIN=${I2S_DATA_PIN}
     I2S_CLOCK_PIN_BASE=${I2S_CLOCK_PIN_BASE}
 )
+# The scan-out cost instrument in HDMI.c. PROFILE_ENABLED is set on the
+# executable target, which does not reach this library - drivers is its
+# own archive.
+if(PROFILE)
+    target_compile_definitions(drivers PRIVATE HDMI_PROFILE=1)
+endif()
 if (PSRAM_SPEED)
     target_compile_definitions(drivers PRIVATE PSRAM_MAX_FREQ_MHZ=${PSRAM_SPEED})
 endif()

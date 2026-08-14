@@ -77,7 +77,10 @@ extern "C" uint32_t __led_state;
 uint32_t __led_state = 0;
 static uint8_t* led_state = (uint8_t*)&__led_state; // Drive LED states
 // Allocate VIC pixel buffer in SRAM (384 x 272 = 104448 bytes)
-uint8_t g_pixels[DISPLAY_X * DISPLAY_Y];
+// Word-aligned: the HDMI scan-out path copies this a word at a time
+// (drivers/HDMI.c copy_scanline). DISPLAY_X and C64_CROP_LEFT are both
+// multiples of 4, so every line start stays aligned once the base is.
+alignas(4) uint8_t g_pixels[DISPLAY_X * DISPLAY_Y];
 // Source: VIC buffer (384x272, 8-bit indexed color)
 // Dest: HDMI framebuffer (320x240, 8-bit indexed color)
 extern "C" uint8_t* __not_in_flash() graphics_get_buffer_line(int y) {

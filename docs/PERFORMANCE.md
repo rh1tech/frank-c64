@@ -224,3 +224,56 @@ ffmpeg -f avfoundation -framerate 30 -video_size 640x480 -i "USB Video" \
 The overlay's two lines are `<fps> <ms/frame> WORST <ms>` and the
 per-bucket microseconds. On boards where USB HID is not forced on, the
 same figures print once a second over USB CDC.
+
+## The HDMI scan-out copy: 4x faster, and it changed nothing
+
+Phase 2 of the plan called for trimming the per-pixel work out of the
+HDMI scanline IRQ. It was worth doing and it did not do what the plan
+expected, which is worth recording in that order.
+
+`dma_handler_HDMI` copies 320 bytes per displayed line into the DMA
+buffer, substituting palette indices 240..243 because those are the HDMI
+control symbols and a pixel carrying one would emit sync mid-line. The
+original loop tested every pixel for that, and tested every pixel for
+the five-pixel drive LED as well.
+
+Measured with the DWT cycle counter on core 1 (the profiler arms core
+0's; DWT is per-core, so core 1's had to be armed separately - before
+that this instrument read a constant zero, which looks exactly like a
+measurement):
+
+| | cycles/line | per pixel | core 1 busy |
+|---|---|---|---|
+| byte-at-a-time | 4320 | 13.5 | 12.5% |
+| word-at-a-time + SWAR test | **1003** | **3.1** | **2.9%** |
+
+**4.3x.** The substitution now tests four bytes at once - a byte is
+reserved iff `(b & 0xFC) == 0xF0`, so XOR the masked word with
+`0xF0F0F0F0` and ask whether any byte went to zero - and the LED is
+written afterwards rather than branched on per pixel.
+
+### It bought no frames
+
+A/B on the same board, same title, only the copy loop differing:
+
+| | byte-at-a-time | word-at-a-time |
+|---|---|---|
+| FPS | 49.5 | 49.5 |
+| EMU | 2.3 ms | 2.3 ms |
+| VIC | 1167 us | 1164 us |
+| CPU | 803 us | 803 us |
+
+Identical inside noise. The premise was that the copy stole SRAM bus
+bandwidth from core 0; at this scale it does not. Core 1 was idle
+before and is idle now, just more cheaply.
+
+The change is kept because it is strictly better code and because core 1
+is where any future offload would go - 12.5% of a core already spent on
+a memcpy is a real constraint on that, even though it is not a
+constraint on anything today. But the plan listed this as a performance
+item and it is not one.
+
+That is now twice this project predicted a speedup from first principles
+and measured none: Phase 1's SRAM relocation returned 14% against a
+predicted 1.3-2.0x, and this returned nothing at all. The instrument has
+been right and the reasoning wrong both times.

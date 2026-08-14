@@ -310,6 +310,94 @@ static inline void* __not_in_flash_func(nf_memset)(void* ptr, int value, size_t 
 extern uint8_t* graphics_get_buffer_line(int y);
 extern uint32_t __led_state;
 
+/*
+ *  Scan-out cost instrument.
+ *
+ *  The copy below runs on core 1 for every displayed line, inside a DMA
+ *  IRQ. Core 1 is otherwise idle, so this does not cost frames directly
+ *  - it costs SRAM bus bandwidth that core 0 is competing for, which is
+ *  exactly the kind of effect that is easy to argue about and hard to
+ *  guess. Measured with the DWT cycle counter rather than the 1 us
+ *  system timer: one line is a couple of microseconds, so microsecond
+ *  quantisation would swamp what is being measured.
+ */
+#if HDMI_PROFILE
+#define DWT_CYCCNT (*(volatile uint32_t *)0xE0001004)
+#define DWT_CTRL   (*(volatile uint32_t *)0xE0001000)
+#define SCB_DEMCR  (*(volatile uint32_t *)0xE000EDFC)
+volatile uint32_t hdmi_copy_cycles;   /* total, free-running */
+volatile uint32_t hdmi_copy_lines;    /* lines copied        */
+
+/* DWT is per-core. src/rp2350/profile.c arms core 0's, which leaves this
+ * counter reading a constant zero on core 1 - and a zero that looks like
+ * a measurement is worse than no instrument at all. Armed lazily here
+ * because this IRQ is the first thing core 1 does. */
+static inline void hdmi_prof_arm(void)
+{
+    if (!(DWT_CTRL & 1u)) {
+        SCB_DEMCR |= (1u << 24);   /* TRCENA */
+        DWT_CYCCNT = 0;
+        DWT_CTRL  |= 1u;           /* CYCCNTENA */
+    }
+}
+#define HDMI_COPY_BEGIN() hdmi_prof_arm(); uint32_t __t0 = DWT_CYCCNT
+#define HDMI_COPY_END()   do { hdmi_copy_cycles += DWT_CYCCNT - __t0; \
+                               hdmi_copy_lines++; } while (0)
+#else
+#define HDMI_COPY_BEGIN() ((void)0)
+#define HDMI_COPY_END()   ((void)0)
+#endif
+
+/*
+ *  Copy one scanline into the DMA buffer.
+ *
+ *  Indices 240..243 are the HDMI control symbols - conv_color holds sync
+ *  patterns there - so a pixel carrying one would emit sync mid-line.
+ *  They have to be substituted, but testing each pixel for it cost more
+ *  than the copy: the byte-at-a-time version measured 4320 cycles for
+ *  320 pixels, 13.5 cycles per pixel, which is bus traffic more than
+ *  arithmetic.
+ *
+ *  So: copy a word at a time and test all four bytes at once. A byte is
+ *  reserved iff (b & 0xFC) == 0xF0, so XOR the masked word with
+ *  0xF0F0F0F0 and ask whether any byte is now zero, with the standard
+ *  (v - 0x01010101) & ~v & 0x80808080. That test is exact - the ~v term
+ *  masks off the high bits that a byte above 0x80 would otherwise set -
+ *  so no reserved pixel can slip through and no ordinary one is
+ *  needlessly rewritten.
+ *
+ *  In practice the slow path never runs: the emulator only ever writes
+ *  palette indices 0..15. It is kept because the start screen, disk UI
+ *  and profiler overlay draw into the same buffer, and "never happens
+ *  today" is not a property the scan-out path should depend on.
+ *
+ *  Both pointers are word-aligned by construction: the destination is
+ *  conv_color (4096-aligned) + 1024 words + 72 bytes, and the source is
+ *  g_pixels (aligned 4) + C64_CROP_LEFT (32) + y * DISPLAY_X (384).
+ */
+static inline void copy_scanline(uint8_t * restrict dst8,
+                                 const uint8_t * restrict src8)
+{
+    uint32_t * restrict dst = (uint32_t *)dst8;
+    const uint32_t * restrict src = (const uint32_t *)src8;
+
+    for (register int i = 0; i < SCREEN_WIDTH / 4; i++) {
+        register uint32_t w = src[i];
+        register uint32_t t = (w & 0xFCFCFCFCu) ^ 0xF0F0F0F0u;
+
+        if (__builtin_expect(((t - 0x01010101u) & ~t & 0x80808080u) != 0, 0)) {
+            register uint32_t out = 0;
+            for (register int k = 0; k < 4; k++) {
+                register uint8_t c = (uint8_t)(w >> (k * 8));
+                if (c >= 240 && c <= 243) c = color_substitute[c - 240];
+                out |= (uint32_t)c << (k * 8);
+            }
+            w = out;
+        }
+        dst[i] = w;
+    }
+}
+
 static void __not_in_flash_func(dma_handler_HDMI)() {
     static uint32_t inx_buf_dma;
     static uint line = 0;
@@ -337,27 +425,20 @@ static void __not_in_flash_func(dma_handler_HDMI)() {
         // Read from framebuffer and copy to output
         register uint8_t* input_buffer = graphics_get_buffer_line(y);
         if (input_buffer) {
-            // Copy from framebuffer, substituting HDMI reserved colors
-            if (y >= 5 && y < 10 && (__led_state & 0xFF)) { 
+            HDMI_COPY_BEGIN();
+            copy_scanline(output_buffer, input_buffer);
+            // Drive-activity LED, five pixels wide. Hoisted out of the
+            // copy: it applies to five rows out of 240 and five pixels
+            // out of 320, and testing for it per pixel cost every line.
+            if (y >= 5 && y < 10 && (__led_state & 0xFF)) {
                 // drive 0 in error -> red
-                 // TODO: blinking by graphics_frame_count &
+                // TODO: blinking by graphics_frame_count &
                 uint8_t v0 = (__led_state & 0x04) ? 2 /*RED*/ : 5 /*GREEN*/;
-                for (register int i = 0; i < SCREEN_WIDTH; i++) {
-                    if ((i >= 5 && i < 10)) {
-                        output_buffer[i] = v0;
-                        continue;
-                    }
-                    register uint8_t c = input_buffer[i];
-                    if (c >= 240 && c <= 243) c = color_substitute[c - 240];
-                    output_buffer[i] = c;
-                }
-            } else {
-                for (register int i = 0; i < SCREEN_WIDTH; i++) {
-                    register uint8_t c = input_buffer[i];
-                    if (c >= 240 && c <= 243) c = color_substitute[c - 240];
-                    output_buffer[i] = c;
+                for (register int i = 5; i < 10; i++) {
+                    output_buffer[i] = v0;
                 }
             }
+            HDMI_COPY_END();
         } else {
             // No buffer - fill with background color
             nf_memset(output_buffer, 0, SCREEN_WIDTH);
