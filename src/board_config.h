@@ -34,7 +34,7 @@
  */
 
 // Default to M1 if no config specified
-#if !defined(BOARD_M1) && !defined(BOARD_M2) && !defined(BOARD_PC) && !defined(BOARD_Z0)
+#if !defined(BOARD_M1) && !defined(BOARD_M2) && !defined(BOARD_PC) && !defined(BOARD_Z0) && !defined(BOARD_C2)
 #define BOARD_M1
 #endif
 
@@ -160,6 +160,64 @@ static inline uint get_psram_pin(void) {
 #define PWM_LEFT_PIN 11
 
 #endif // BOARD_M2
+
+//=============================================================================
+// FRANK Core 2 Layout Configuration (dual RP2350)
+//=============================================================================
+//
+// The master (U3, RP2350B QFN-80) runs the emulator; the slave (U6,
+// RP2350A QFN-60) runs the SID. This block describes the master, which
+// is the only half that builds from this tree's CMakeLists.txt.
+//
+// Its peripheral pinout is identical to M2 — HDMI 12..19, microSD 4..7,
+// I2S 9/10/11, PSRAM CS 47 — which is why the drivers drop in unchanged.
+// Everything below is a copy of the M2 block for that reason, not a
+// coincidence worth deduplicating: if either board is ever re-spun, the
+// two want to move independently.
+//
+// What C2 does NOT have: GPIO20..43 are the inter-processor link, so
+// there is no PS/2 header and no NES pad header. USB HID is the only
+// input path, and CMakeLists.txt forces it on. The link pin map lives in
+// link/link_pins.h, taken from the KiCad netlist.
+//
+#ifdef BOARD_C2
+
+// HDMI Pins
+#define HDMI_PIN_CLKN 12
+#define HDMI_PIN_CLKP 13
+#define HDMI_PIN_D0N  14
+#define HDMI_PIN_D0P  15
+#define HDMI_PIN_D1N  16
+#define HDMI_PIN_D1P  17
+#define HDMI_PIN_D2N  18
+#define HDMI_PIN_D2P  19
+
+#define HDMI_BASE_PIN HDMI_PIN_CLKN
+
+// SD Card Pins
+#define SDCARD_PIN_CLK    6
+#define SDCARD_PIN_CMD    7
+#define SDCARD_PIN_D0     4
+#define SDCARD_PIN_D3     5
+
+// I2S Audio Pins (TDA1387 on the master)
+#define I2S_DATA_PIN       9
+#define I2S_CLOCK_PIN_BASE 10
+
+#define PWM_RIGHT_PIN 10
+#define PWM_LEFT_PIN  11
+#define BEEPER_PIN    9
+
+// LD1 is a WS2812B, not a plain GPIO LED. Left undriven for now rather
+// than spending a PIO state machine on a boot indicator — PIO0 is I2S,
+// PIO1 is HDMI and PIO2 is the link, so there is no fourth instance.
+#define WS2812_PIN 46
+
+// No PS/2 and no NES pad on this board. Deliberately no PS2_PIN_* or
+// NESPAD_GPIO_* here: a build that references them should fail to
+// compile rather than quietly drive a link pin.
+
+#endif // BOARD_C2
 
 //=============================================================================
 // Olimex PICO-PC Layout Configuration
