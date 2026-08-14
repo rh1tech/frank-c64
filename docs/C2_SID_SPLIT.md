@@ -15,7 +15,7 @@ compiles to exactly what it does today.
 | Board bring-up, link imported, both halves build and flash | done |
 | Master-side event capture and the per-frame exchange | **working** |
 | Slave-side renderer | **working** |
-| Audio verified by ear or by capture | not done |
+| Audio verified by capture against a local-sound control | **done** |
 | Cycle-exact SID | not started |
 
 ### Measured on hardware
@@ -42,11 +42,36 @@ Link behaviour over the same run:
 - 2 failures, 3 recoveries — the reprobe path works
 - 0 bad frames, 0 event-list overflows
 
-**Not yet verified: that it sounds right.** The workload above is the
-BASIC prompt, which is silent — `ev 0`, no SID register writes at all. A
-tune has never been played through the offloaded path. Everything
-measured so far says the plumbing works; nothing yet says the audio is
-correct.
+### The audio is correct
+
+Verified with a tune actually playing — Turrican II's crack intro, loaded
+by `-DAUTOSTART=/c64/TURRI2D0.D64 -DAUTOSTART_RUN=400` — captured off the
+board's line output and compared against the `C2_LOCAL_SOUND=1` control
+on the same hardware.
+
+With the music running the slave reports real traffic: `ev 38139 →
+44359` over five seconds, about 25 SID register writes per frame, which
+is exactly what a music driver emits. `bad 0`, `overflow 0`, and 3
+underruns in 606 seconds.
+
+| Band | SID on master | SID on slave |
+|---|---|---|
+| overall mean | −30.8 dB | −30.9 dB |
+| peak | −19.4 dB | −20.1 dB |
+| 40–200 Hz | −32.8 dB | −33.0 dB |
+| 200–800 Hz | −42.7 dB | −43.2 dB |
+| 800 Hz–3 kHz | −50.1 dB | −50.0 dB |
+| 3–8 kHz | −55.2 dB | −55.0 dB |
+| 8 kHz+ | −45.6 dB | −45.5 dB |
+
+Within 0.5 dB in every band. The two captures are different moments of
+the same tune so sample-level identity is not expected, but the spectra
+match and the spectrograms are structurally indistinguishable.
+
+One caveat on the instrument: the capture is **mono**, so this cannot
+distinguish a working stereo path from a stuck LRCK. That does not affect
+the conclusion here — the C64 has one SID and the master duplicates it to
+both channels — but a stereo fault would be invisible to this test.
 
 ## Why the seam is at the renderer, not at $D400
 

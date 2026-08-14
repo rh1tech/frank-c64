@@ -172,9 +172,9 @@ each `go_offline()` records a `link_fail_t`, and recovery counts its
 attempts, doorbell timeouts and HELLO failures separately, all readable
 with one `mdw` over SWD.
 
-**Still unverified: that the offloaded audio sounds correct.** Every
-measurement so far was taken at the BASIC prompt, which writes no SID
-registers at all (`ev 0`).
+The audio has since been verified against a `C2_LOCAL_SOUND=1` control
+on the same board, with a tune actually playing: spectra match within
+0.5 dB in every band. See docs/C2_SID_SPLIT.md.
 
 ## 3. `pop.crt` fails to start
 
