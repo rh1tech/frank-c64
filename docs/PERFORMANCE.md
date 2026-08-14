@@ -36,14 +36,31 @@ That has two consequences worth stating plainly:
   emulation adds a second 6502 stepped every cycle, and that will not fit
   at 504 MHz.
 
-### It renders effects Lite cannot
+### It runs software Lite cannot run at all
 
-The clearest evidence is not a number. The same crack intro renders
-differently in the two modes: Lite shows one scroller on a flat
-background, SC shows the two scrollers and the mid-screen colour change
-the intro actually programs with raster splits. Line-based emulation
-cannot express a VIC register that changes partway down a raster line;
-that is the whole reason accurate mode exists.
+The clearest evidence is not a number, and it is not a subtle difference
+in rendering. `/c64/pop.crt` — Prince of Persia, Mr. SID's EasyFlash
+release — **jams the 6510 in Lite and is fully playable in accurate
+mode**, at 49.6 fps.
+
+The cartridge sets its IRQ vector, arms a raster IRQ for the next line,
+then executes thirteen NOPs and an `$02` JAM opcode. The NOPs are a
+stable-raster slide: the raster IRQ is meant to land *inside* them, and
+the JAM is a deliberate trap for it arriving late. Line-based emulation
+cannot deliver an interrupt part-way through an instruction stream, so
+Lite runs the whole slide and hits the trap every time — a black screen
+and a CPU pinned at `$092A`.
+
+This is a better acceptance test than a screenshot comparison because it
+cannot be argued with. There is no "looks about right": the machine
+either survives the slide or it does not.
+
+An earlier draft of this document claimed the Turrican II crack intro
+rendered its second scroller only in accurate mode. That was wrong — it
+was masked by the idle-joystick bug (see `KNOWN_ISSUES.md`), and once
+that was fixed Lite renders it too. The comparison has been replaced
+rather than repaired, because a rendering difference that turned out to
+have an unrelated cause is not evidence about emulation accuracy.
 
 ## At 504 MHz, the board's real target
 
