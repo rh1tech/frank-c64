@@ -408,8 +408,15 @@ int main(void) {
     printf("Link: PIO0 claimed, %lu KiB/s\n",
            (unsigned long)(link_byte_rate(&link) / 1024));
 
-    slave_sid_init();
-    printf("SID: renderer ready\n");
+    /* The renderer is NOT constructed here.
+     *
+     * slave_sid_init() is idempotent and the config and render paths
+     * call it themselves, so building the SID on demand costs nothing
+     * and keeps boot free of allocation. That matters: an allocation
+     * failure before the console is up panics into a breakpoint, which
+     * with no debugger attached escalates to lockup - no output, no USB
+     * enumeration, and nothing to read but a halted core. */
+    printf("SID: renderer deferred to first CONFIG\n");
 
     /* An 8 s watchdog underneath everything: the slave recovers from a
      * hang whether or not the master notices. Kicked in the serve loop,

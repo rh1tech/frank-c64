@@ -27,6 +27,8 @@
 
 uint32_t link_exchanges, link_failures, link_recoveries;
 uint32_t link_last_stall_us, link_slave_render_us;
+uint32_t link_last_fail;
+uint32_t link_reprobes, link_reprobe_db_timeouts, link_hello_fails;
 
 static uint8_t __attribute__((aligned(4))) ctrl_tx[LINK_CTRL_BYTES];
 static uint8_t __attribute__((aligned(4))) ctrl_rx[LINK_CTRL_BYTES];
@@ -45,13 +47,14 @@ static bool              have_config;
 static uint8_t           saved_regs[LINK_SID_REGS];
 static bool              have_regs;
 
-static void go_offline(const char *why)
+static void go_offline(link_fail_t why)
 {
     if (online) {
-        MII_DEBUG_PRINTF("link: offline (%s)\n", why);
+        MII_DEBUG_PRINTF("link: offline (phase %d)\n", (int)why);
     }
     online = false;
     link_failures++;
+    link_last_fail = (uint32_t)why;
 
     /* Leave the wire in a defined state. A half-completed exchange has
      * the doorbells in an unknown phase, and the next attempt must not
@@ -179,7 +182,7 @@ void link_master_send_config(bool is_8580, bool pal,
     if (!link_m_send_ctrl(&session, LINK_OP_CONFIG, 0, 0,
                           &saved_config, sizeof(saved_config)) ||
         !link_m_recv_ctrl(&session)) {
-        go_offline("config");
+        go_offline(LINK_FAIL_CONFIG);
     }
 }
 
@@ -194,7 +197,7 @@ void link_master_push_sid_state(const uint8_t *regs25)
     if (!link_m_send_ctrl(&session, LINK_OP_SID_STATE, 0, 0,
                           saved_regs, LINK_SID_REGS) ||
         !link_m_recv_ctrl(&session)) {
-        go_offline("sid state");
+        go_offline(LINK_FAIL_SID_STATE);
     }
 }
 
@@ -210,24 +213,24 @@ uint32_t link_master_frame(const link_event_t *events, uint32_t count,
     uint32_t t0 = time_us_32();
 
     if (!link_m_send_ctrl(&session, LINK_OP_FRAME, count, want, NULL, 0)) {
-        go_offline("frame header");
+        go_offline(LINK_FAIL_FRAME_HDR);
         return 0;
     }
 
     if (count && !link_m_bulk_send(&session, events,
                                    LINK_ALIGN4(count * sizeof(link_event_t)))) {
-        go_offline("event bulk");
+        go_offline(LINK_FAIL_EVENT_BULK);
         return 0;
     }
 
     if (!link_m_recv_ctrl(&session)) {
-        go_offline("frame ack");
+        go_offline(LINK_FAIL_FRAME_ACK);
         return 0;
     }
 
     const link_hdr_t *h = link_rx_hdr(&session);
     if (h->op != LINK_OP_FRAME_ACK) {
-        go_offline("frame ack opcode");
+        go_offline(LINK_FAIL_ACK_OPCODE);
         return 0;
     }
 
@@ -239,14 +242,14 @@ uint32_t link_master_frame(const link_event_t *events, uint32_t count,
      * whatever we do, and receiving fewer would desynchronise every
      * exchange after this one. */
     if (reply.samples > want) {
-        go_offline("reply overruns request");
+        go_offline(LINK_FAIL_REPLY_OVERRUN);
         return 0;
     }
 
     if (reply.samples &&
         !link_m_bulk_recv(&session, out,
                           LINK_ALIGN4(reply.samples * sizeof(int16_t)))) {
-        go_offline("sample bulk");
+        go_offline(LINK_FAIL_SAMPLE_BULK);
         return 0;
     }
 
@@ -287,7 +290,9 @@ void link_master_reprobe(void)
      * waiting for a control frame, so this does not need to be patient
      * — but starting a HELLO while it is still asserted would desync us
      * again immediately. */
+    link_reprobes++;
     if (!link_db_wait(&link, false, 50000)) {
+        link_reprobe_db_timeouts++;
         return;
     }
 
@@ -299,6 +304,7 @@ void link_master_reprobe(void)
      * renderer reads. */
     link_node_info_t info;
     if (!say_hello(&info)) {
+        link_hello_fails++;
         return;
     }
 

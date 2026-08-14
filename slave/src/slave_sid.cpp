@@ -81,10 +81,19 @@ void slave_sid_config(const link_sid_config_t *cfg)
         cycles_per_line = C64_CYCLES_PER_LINE;
     }
 
-    Prefs p = ThePrefs;
-    p.SIDType = cfg->sid_type ? SIDTYPE_DIGITAL_8580 : SIDTYPE_DIGITAL_6581;
-    the_sid->NewPrefs(&p);
-    ThePrefs = p;
+    /* Mutate ThePrefs in place. Do NOT copy it.
+     *
+     * `Prefs p = ThePrefs;` deep-copies five std::string members, and on
+     * this firmware that allocation panics with "Out of memory" - which
+     * on a core with no debugger attached is a breakpoint that escalates
+     * to lockup: no console, no USB enumeration, and a master whose
+     * every HELLO times out against a slave that looks simply absent.
+     *
+     * The copy bought nothing. The SID type is the only field the slave
+     * ever changes, and MOS6581::NewPrefs only reads that one. */
+    ThePrefs.SIDType = cfg->sid_type ? SIDTYPE_DIGITAL_8580
+                                     : SIDTYPE_DIGITAL_6581;
+    the_sid->NewPrefs(&ThePrefs);
 }
 
 void slave_sid_reset(void)

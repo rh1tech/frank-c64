@@ -75,9 +75,35 @@ void link_master_send_config(bool is_8580, bool pal,
  */
 void link_master_reprobe(void);
 
+/*
+ * Which phase last took the link down.
+ *
+ * The C2 master has no console - USB is a HID host and the UART header
+ * is optional - so a reason that is only ever printed is a reason nobody
+ * reads. This is an integer precisely so it can be recovered with a
+ * single `mdw` over SWD.
+ */
+typedef enum {
+    LINK_FAIL_NONE = 0,
+    LINK_FAIL_CONFIG,          /* LINK_OP_CONFIG exchange            */
+    LINK_FAIL_SID_STATE,       /* LINK_OP_SID_STATE exchange         */
+    LINK_FAIL_FRAME_HDR,       /* sending the LINK_OP_FRAME header   */
+    LINK_FAIL_EVENT_BULK,      /* streaming the event list           */
+    LINK_FAIL_FRAME_ACK,       /* receiving the reply control frame  */
+    LINK_FAIL_ACK_OPCODE,      /* reply was not LINK_OP_FRAME_ACK    */
+    LINK_FAIL_REPLY_OVERRUN,   /* reply claimed more samples than asked */
+    LINK_FAIL_SAMPLE_BULK,     /* receiving the samples              */
+} link_fail_t;
+
 /* Diagnostics, readable over SWD. */
 extern uint32_t link_exchanges, link_failures, link_recoveries;
 extern uint32_t link_last_stall_us, link_slave_render_us;
+
+/* link_fail_t of the most recent failure, and where recovery is getting
+ * stuck: how many times reprobe has run, and how many of those gave up
+ * waiting for the slave to drop its doorbell rather than reaching HELLO. */
+extern uint32_t link_last_fail;
+extern uint32_t link_reprobes, link_reprobe_db_timeouts, link_hello_fails;
 
 #ifdef __cplusplus
 }
