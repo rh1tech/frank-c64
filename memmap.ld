@@ -83,6 +83,8 @@ SECTIONS
          */
         *(EXCLUDE_FILE(*libgcc.a: *libc.a:*lib_a-mem*.o *libm.a:
                        *CPUC64.cpp.o *VIC.cpp.o *CIA.cpp.o
+                       *CPUC64_SC.cpp.o *VIC_SC.cpp.o *CIA_SC.cpp.o
+                       *CPU1541_SC.cpp.o *VIA_SC.cpp.o *CPU_common.cpp.o
                        *C64_rp2350.cpp.o *SID_rp2350.cpp.o
                        *Display_rp2350.cpp.o) .text*)
         *(.fini)
@@ -207,9 +209,20 @@ SECTIONS
          */
         . = ALIGN(4);
         __emu_ram_text_start__ = .;
+        /* Frodo Lite: whichever set is not built matches nothing, which
+         * costs nothing - only one flavour is ever compiled. */
         *CPUC64.cpp.o(.text*)           /* 6510 interpreter             */
         *VIC.cpp.o(.text*)              /* VIC-II line renderer         */
         *CIA.cpp.o(.text*)              /* both CIAs                    */
+        /* Frodo SC (ACCURATE=ON): the per-cycle cores. These matter more
+         * here than in Lite - the loop runs ~19656 times per frame
+         * instead of 312. */
+        *CPUC64_SC.cpp.o(.text*)
+        *VIC_SC.cpp.o(.text*)
+        *CIA_SC.cpp.o(.text*)
+        *CPU1541_SC.cpp.o(.text*)
+        *VIA_SC.cpp.o(.text*)
+        *CPU_common.cpp.o(.text*)       /* 6502 opcode tables           */
         *C64_rp2350.cpp.o(.text*)       /* the per-frame run loop       */
         *SID_rp2350.cpp.o(.text*)       /* SID sample generation        */
         *Display_rp2350.cpp.o(.text*)   /* framebuffer accessors        */

@@ -10,6 +10,41 @@ FRANK Core 2 master (RP2350B) at 378 MHz, flash ceiling 66 MHz, PSRAM
 133 MHz, HDMI 640x480, Frodo Lite. Flashed over SWD, captured through an
 HDMI-to-USB dongle.
 
+## Accurate mode (Frodo SC) at 504 MHz
+
+`-DACCURATE=ON -DBOARD_VARIANT=C2`, SID offloaded, SRAM residency on:
+
+| Workload | fps | emulation work | headroom |
+|---|---|---|---|
+| BASIC prompt | 49.5 | 19.5 ms | 2.5% |
+| Turrican II crack intro | 49.5 | 19.8 ms | **1%** |
+
+**It runs at full speed, and only just.** ~19.3 ms of cycle loop against
+19656 emulated cycles per PAL frame is about 494 host cycles per emulated
+cycle at 504 MHz.
+
+Unlike Frodo Lite, SC cost is nearly **workload-independent**: the loop
+runs once per emulated cycle and the cycle count per frame is fixed, so
+there is no lighter case to fall back to. The 0.3 ms difference between
+the two rows above is VIC pixel work and SID traffic, not CPU.
+
+That has two consequences worth stating plainly:
+
+- The **SID offload is now load-bearing**, not a nicety. It returns
+  ~340 µs per frame; without it accurate mode would be at or over budget.
+- There is no margin for the 1541. Turning on processor-level drive
+  emulation adds a second 6502 stepped every cycle, and that will not fit
+  at 504 MHz.
+
+### It renders effects Lite cannot
+
+The clearest evidence is not a number. The same crack intro renders
+differently in the two modes: Lite shows one scroller on a flat
+background, SC shows the two scrollers and the mid-screen colour change
+the intro actually programs with raster splits. Line-based emulation
+cannot express a VIC register that changes partway down a raster line;
+that is the whole reason accurate mode exists.
+
 ## At 504 MHz, the board's real target
 
 **Workload: the BASIC "READY." screen, idle. `SRAM_HOT_PATH=ON`.**

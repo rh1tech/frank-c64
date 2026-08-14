@@ -184,8 +184,27 @@ set(AUTOSTART_DELAY_FRAMES "150" CACHE STRING "Frames to wait before autostartin
 # debug line (to connect other pico for this)
 option(UART_ENABLED "Enable USB HID Host for keyboard/gamepad" OFF)
 
-# Use Frodo Lite (line-based) instead of Frodo SC (cycle-accurate) for better performance
-option(FRODO_LITE "Use Frodo Lite (line-based emulation)" ON)
+# Accurate mode: cycle-exact CPU, VIC-II, CIAs and 1541 (Frodo SC).
+#
+# This is what raster splits, FLI, sprite multiplexers and most
+# fastloaders need - line-based emulation cannot express an effect that
+# changes a VIC register partway through a raster line.
+#
+# C2 only, and gated rather than default because it costs several times
+# Frodo Lite. The headroom is there on that board: measured emulation
+# work at 504 MHz is 2.5 ms of a 20 ms frame (docs/PERFORMANCE.md), so
+# roughly 7x. Other boards keep Lite.
+#
+# FRODO_SC changes class layouts across CPUC64.h, VIC.h, CIA.h, VIA.h and
+# CPU1541.h, so the source swap below is all-or-nothing - mixing an SC
+# object with a Lite one gives silent memory corruption, not a link error.
+option(ACCURATE "Cycle-accurate emulation (Frodo SC). C2 only." OFF)
+
+if(ACCURATE AND NOT BOARD_VARIANT STREQUAL "C2")
+    message(FATAL_ERROR
+        "ACCURATE=ON is supported on BOARD_VARIANT=C2 only. Other boards "
+        "do not have the frame budget for cycle-accurate emulation.")
+endif()
 
 message(STATUS "FRANK C64 - Commodore 64 Emulator (Frodo4) for RP2040/RP2350")
 if (PSRAM_SPEED)
@@ -317,6 +336,35 @@ target_link_libraries(drivers
     hardware_pwm
 )
 
+# The emulated chips, in one of two mutually exclusive flavours.
+#
+# All-or-nothing: FRODO_SC changes the layout of MOS6510, MOS6569,
+# MOS6526, MOS6522 and MOS6502_1541, so an SC object linked against a
+# Lite one would agree on symbol names and disagree on offsets - silent
+# corruption rather than a link error.
+if(ACCURATE)
+    set(EMU_CORE_SOURCES
+        src/CPUC64_SC.cpp
+        src/VIC_SC.cpp
+        src/CIA_SC.cpp
+        src/CPU1541_SC.cpp
+        src/VIA_SC.cpp
+        # The 6502 opcode and addressing-mode tables. Only the per-cycle
+        # interpreter needs them - CPU_emulline.h decodes inline - which
+        # is why this file has never been in the build before.
+        src/CPU_common.cpp
+    )
+    message(STATUS "Emulation: Frodo SC (cycle-accurate)")
+else()
+    set(EMU_CORE_SOURCES
+        src/CPUC64.cpp
+        src/VIC.cpp
+        src/CIA.cpp
+        src/CPU1541.cpp
+        src/VIA.cpp
+    )
+endif()
+
 # C2-only sources: the master's half of the SID seam. On every other
 # board these do not exist and SID_rp2350.cpp's DigitalRenderer is used
 # unchanged.
@@ -347,10 +395,8 @@ add_executable(${BUILD_NAME}
     ${C2_SOURCES}
 
     # Frodo4 emulator core (C++) - full emulation
-    src/CPUC64.cpp
-    src/VIC.cpp
     # src/SID.cpp  # Replaced by SID_rp2350.cpp (uses I2S instead of SDL)
-    src/CIA.cpp
+    ${EMU_CORE_SOURCES}
     src/IEC.cpp
     src/Cartridge.cpp
     src/REU.cpp
@@ -359,8 +405,6 @@ add_executable(${BUILD_NAME}
     # src/1541t64.cpp  # Disabled for RP2350 (T64 tape archives not supported)
     src/1541gcr.cpp
     # src/1541fs.cpp   # Disabled for RP2350 (filesystem drive not supported)
-    src/CPU1541.cpp
-    src/VIA.cpp
 )
 
 if (PICO_BOARD STREQUAL "pico")
@@ -369,12 +413,14 @@ if (PICO_BOARD STREQUAL "pico")
     pico_set_boot_stage2(${BUILD_NAME} slower_boot2)
 endif()
 
-# Frodo Lite (line-based) vs Frodo SC (cycle-accurate) emulation
-if(FRODO_LITE)
-    message(STATUS "Using Frodo Lite (line-based emulation)")
-else()
-    message(STATUS "Using Frodo SC (subcycle-accurate emulation)")
+# FRODO_SC must reach every translation unit that sees the chip headers,
+# not just the emulator core: it changes class layouts, so a file that
+# includes CPUC64.h without it disagrees about member offsets.
+if(ACCURATE)
     target_compile_definitions(${BUILD_NAME} PRIVATE FRODO_SC=1)
+    message(STATUS "Using Frodo SC (cycle-accurate emulation)")
+else()
+    message(STATUS "Using Frodo Lite (line-based emulation)")
 endif()
 
 target_include_directories(${BUILD_NAME} PRIVATE

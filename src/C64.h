@@ -184,8 +184,13 @@ private:
 	void set_keyboard_buffer(const char * str);
 
 #ifdef FRODO_SC
+public:
+	// Public because this port's frame loop lives in the platform layer
+	// (src/rp2350/C64_rp2350.cpp) rather than in a C64::thread_func
+	// member, so it cannot reach these from inside the class.
 	bool emulate_c64_cycle();
 	void emulate_1541_cycle();
+private:
 #endif
 
 	void swap_cartridge(int oldreu, const std::string & oldcart, int newreu, const std::string & newcart);

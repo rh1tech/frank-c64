@@ -59,7 +59,11 @@ void sid_link_push_state(void);
 #include <cstdlib>
 
 // Global flag for Frodo SC mode
+#ifdef FRODO_SC
+bool IsFrodoSC = true;
+#else
 bool IsFrodoSC = false;
+#endif
 
 // Global C64 instance (simplified for RP2350)
 C64 *TheC64 = nullptr;
@@ -435,6 +439,56 @@ void C64::InsertCartridge(const std::string &path)
 }
 
 
+#ifdef FRODO_SC
+
+/*
+ *  Emulate one cycle of the C64 (Frodo SC).
+ *  Returns true if a new video frame has started.
+ *
+ *  The order of calls is the emulation, not a style choice: the VIC runs
+ *  first because it decides whether this cycle is stolen from the CPU at
+ *  all (badlines and sprite DMA), and the CIAs run before the CPU so an
+ *  interrupt raised this cycle is visible to the instruction that starts
+ *  in it.
+ *
+ *  This is Frodo's own C64::emulate_c64_cycle() (src/C64.cpp:618) with
+ *  one call removed: TheTape is nullptr on this port - Tape_stub.cpp
+ *  provides no object - so calling TheTape->EmulateCycle() would fault
+ *  on the first cycle.
+ */
+bool C64::emulate_c64_cycle()
+{
+	unsigned flags = TheVIC->EmulateCycle();
+
+	if (flags & VIC_HBLANK) {
+		TheSID->EmulateLine();
+	}
+
+	TheCIA1->EmulateCycle();
+	TheCIA2->EmulateCycle();
+	TheCPU->EmulateCycle();
+
+	++cycle_counter;
+
+	return flags & VIC_VBLANK;
+}
+
+
+/*
+ *  Emulate one cycle of the 1541.
+ */
+
+void C64::emulate_1541_cycle()
+{
+	TheCPU1541->EmulateVIACycle();
+	if (!TheCPU1541->Idle) {
+		TheCPU1541->EmulateCPUCycle();
+	}
+}
+
+#endif // FRODO_SC
+
+
 /*
  *  Set play mode
  */
@@ -634,6 +688,46 @@ bool c64_run_frame(void)
 
     PROF_TICK(PROF_INPUT);
 
+#ifdef FRODO_SC
+    // ---- Accurate mode: one cycle at a time ----
+    //
+    // The profiler's per-subsystem buckets are deliberately NOT used
+    // here. At ~19656 cycles per frame a PROF_TICK per chip per cycle
+    // would be five counter reads every emulated cycle - the instrument
+    // would cost more than the thing it measures. The whole cycle loop
+    // is charged to PROF_CPU instead, and the frame total stays honest.
+    {
+        bool frame_done = false;
+        uint32_t cycles = 0;
+        // PAL is 19656 cycles per frame; the cap only stops a runaway.
+        const uint32_t MAX_CYCLES_PER_FRAME = C64_CYCLES_PER_FRAME * 2;
+
+        const bool run_1541 = ThePrefs.Emul1541Proc;
+
+        while (!frame_done && cycles < MAX_CYCLES_PER_FRAME) {
+#if C2_SID_LINK
+            sid_link_frame_cycle = cycles;
+#endif
+            frame_done = c64->emulate_c64_cycle();
+            if (run_1541) {
+                c64->emulate_1541_cycle();
+            }
+            ++cycles;
+        }
+
+        if (frame_done) {
+            c64->TheCIA1->CountTOD();
+            c64->TheCIA2->CountTOD();
+        }
+    }
+    PROF_TICK(PROF_CPU);
+
+#if C2_SID_LINK
+    sid_link_end_frame();
+    PROF_TICK(PROF_SID);
+#endif
+    return true;
+#else
     // Run one frame's worth of emulation (line-based)
     bool frame_complete = false;
     int line_count = 0;
@@ -721,6 +815,7 @@ bool c64_run_frame(void)
     }
 #endif
     return true;
+#endif // FRODO_SC
 }
 
 
