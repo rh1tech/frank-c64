@@ -292,12 +292,14 @@ void MOS6510::new_config()
 inline uint8_t MOS6510::read_byte_io(uint16_t adr)
 {
 	switch (adr >> 12) {
-		case 0x8:
+		case 0x8:	// Cartridge ROML or RAM
 		case 0x9:
-			if (the_cart->notEXROM) {
-				return ram[adr];
-			} else {
+			// ROML visible in: 8K mode (!notEXROM), 16K mode (!notEXROM && !notGAME), Ultimax (!notGAME && notEXROM)
+			// Simplified: ROML visible if !notEXROM OR !notGAME
+			if (!the_cart->notEXROM || !the_cart->notGAME) {
 				return the_cart->ReadROML(adr & 0x1fff, ram[adr], basic_in);
+			} else {
+				return ram[adr];
 			}
 		case 0xa:
 		case 0xb:
@@ -342,7 +344,10 @@ inline uint8_t MOS6510::read_byte_io(uint16_t adr)
 			}
 		case 0xe:
 		case 0xf:
-			if (kernal_in) {
+			// In Ultimax mode (!notGAME && notEXROM), ROMH is at $E000-$FFFF
+			if (!the_cart->notGAME && the_cart->notEXROM) {
+				return the_cart->ReadROMH(adr & 0x1fff, ram[adr], kernal_rom[adr & 0x1fff], basic_in, kernal_in);
+			} else if (kernal_in) {
 				return kernal_rom[adr & 0x1fff];
 			} else {
 				return ram[adr];

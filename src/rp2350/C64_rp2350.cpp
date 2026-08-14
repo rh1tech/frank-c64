@@ -631,6 +631,67 @@ void c64_nmi(void)
 
 
 /*
+ *  Where is the emulated machine, really?
+ *
+ *  The C2 master has no console: its USB is a HID host, so a printf
+ *  reaches nobody and every failure here is silent rather than subtle.
+ *  These are plain globals so a stuck machine can be interrogated with
+ *  `mdw` over SWD while it keeps running - halting this target gives
+ *  torn reads.
+ *
+ *  A black screen has several very different causes that look identical
+ *  from the outside: the CPU stuck in a loop, the CPU jammed on an
+ *  illegal opcode, the VIC blanked (DEN clear), or everything working
+ *  and the program simply drawing black. The PC ring separates the
+ *  first two - a repeating PC is a loop, a frozen one is a jam - and
+ *  the VIC registers separate the last two.
+ */
+extern "C" {
+uint32_t run_diag[12];
+uint16_t run_pc_ring[32];
+uint32_t run_pc_ring_pos;
+}
+
+static void c64_diag_sample(C64 *c64)
+{
+    static uint32_t frames;
+
+    ++frames;
+    if ((frames & 15) != 0) {
+        return;               // ~3 Hz; GetState copies ~120 bytes
+    }
+
+    MOS6510State cs;
+    MOS6569State vs;
+    c64->TheCPU->GetState(&cs);
+    c64->TheVIC->GetState(&vs);
+
+    run_pc_ring[run_pc_ring_pos++ & 31] = cs.pc;
+
+    run_diag[0] = frames;
+    run_diag[1] = cs.pc;
+    run_diag[2] = ((uint32_t)cs.a << 16) | ((uint32_t)cs.x << 8) | cs.y;
+    run_diag[3] = ((uint32_t)cs.p << 24) | ((uint32_t)cs.sp << 8) | cs.pr_out;
+    run_diag[4] = vs.ctrl1 | ((uint32_t)vs.ctrl2 << 8)
+                | ((uint32_t)vs.vbase << 16) | ((uint32_t)vs.ec << 24);
+    run_diag[5] = vs.b0c | ((uint32_t)vs.irq_flag << 8)
+                | ((uint32_t)vs.irq_mask << 16) | ((uint32_t)vs.me << 24);
+    run_diag[6] = c64->RAM[0x0001] | ((uint32_t)c64->RAM[0x0000] << 8);
+
+    /* Is anything on screen changing at all? Cheap sparse checksum of
+     * the frame buffer - a constant value means the VIC is emitting the
+     * same picture every frame, which distinguishes "drawing black"
+     * from "not drawing". */
+    extern uint8_t g_pixels[384 * 272];
+    uint32_t sum = 0;
+    for (uint32_t i = 0; i < 384u * 272u; i += 97) {
+        sum = sum * 31u + g_pixels[i];
+    }
+    run_diag[7] = sum;
+}
+
+
+/*
  *  Run one frame of emulation
  *  Returns true when frame is complete
  */
@@ -641,6 +702,8 @@ bool c64_run_frame(void)
     }
 
     C64 *c64 = TheC64;
+
+    c64_diag_sample(c64);
 
     PROF_START();
 

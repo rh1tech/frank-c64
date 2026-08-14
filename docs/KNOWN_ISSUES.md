@@ -217,18 +217,82 @@ The cartridge now boots and runs its own code. It is worth noting how
 broad this was: any program polling the keyboard saw ghost presses in
 columns 5-7, which on row 7 are RUN/STOP, Q and C=.
 
-### Still open: this cartridge stalls after booting
+### Then: the cartridge jammed the CPU in Lite mode — WORKS IN ACCURATE MODE
 
-`pop.crt` gets past the check, bank-switches, executes ~52k ROML reads,
-then stops touching the cartridge entirely and leaves a black screen.
-Frozen `ef_diag` counters mean the CPU has left cartridge space — either
-running decompressed code from RAM, or lost. That is a separate defect
-from the one fixed here, and it is not a loading problem: the image
-parses, banks in and executes.
+Past the key check, `pop.crt` ran ~52k ROML reads and stopped dead with
+a black screen. Sampling the emulated PC every 16 frames found it pinned
+at `$092A`, and the C64 RAM there reads:
 
-The diagnostics used to get here are still in the tree and readable with
-one `mdw` each, since the C2 master has no console:
-`crt_diag`, `cpu_reset_diag`, `ef_diag`, `ef_pc_diag`, `ef_code_diag`.
+```
+0909: LDA #$2B / STA $FFFE     ; IRQ vector -> $092B
+090E: LDA #$09 / STA $FFFF
+0915: INC $D012                ; arm a raster IRQ for the next line
+0918: ASL $D019                ; ack
+091B: TSX
+091C: CLI
+091D: NOP x 13                 ; slide until the IRQ lands
+092A: $02   <-- JAM            ; reached only if the IRQ was late
+092B: TXS                      ; the IRQ handler proper
+```
+
+That is a stable-raster NOP slide, and the `$02` is a deliberate trap for
+exactly one failure: the raster IRQ not arriving *inside* the slide.
+Line-based emulation cannot deliver an interrupt mid-instruction-stream,
+so Frodo Lite runs the whole slide and falls into the trap every time.
+
+**This is not a bug to fix in Lite.** It is the thing cycle-exact
+emulation is for, and the cartridge is a good acceptance test precisely
+because it fails loudly rather than subtly.
+
+### Which exposed two real gaps in the SC memory map — FIXED
+
+Under `ACCURATE=ON` the cartridge did not run *at all*: `ef_diag` stayed
+at zero, meaning no ROML read ever happened. `src/CPUC64_SC.cpp` was
+missing two Ultimax mappings that `src/CPUC64.cpp` has:
+
+| Range | Lite | SC (before) |
+|---|---|---|
+| `$8000-$9FFF` | ROML if `!notEXROM \|\| !notGAME` — 8K, 16K **and Ultimax** | ROML only if `!notEXROM`; Ultimax read RAM |
+| `$E000-$FFFF` | ROMH in Ultimax, else KERNAL | KERNAL or RAM, never the cartridge |
+
+The second is the fatal one: an EasyFlash cartridge boots through the
+reset vector at `$FFFC` in Ultimax, so the SC build fetched the KERNAL's
+vector and went straight to BASIC.
+
+Both mappings look like port-local fixes that were made in the Lite file
+and never mirrored, which is easy to do when only one of the two is
+compiled in any given build. With them mirrored:
+
+| | Lite | Accurate |
+|---|---|---|
+| ROML reads | 51818 | 64259 |
+| ROMH reads | 3693 | 4561 |
+| Result | jams at `$092A` | **title menu, then playable** |
+
+Prince of Persia reaches its menu, starts, and runs level 1 at **49.6
+fps** — full PAL speed. The no-cartridge path is untouched by the change
+(with no cartridge both flags are set, so both new conditions are false
+and the old branches are taken), and a D64 title was re-checked on
+hardware to confirm it.
+
+### Diagnostics left in the tree
+
+The C2 master's USB is a HID host, so a printf reaches nobody and every
+failure here is silent rather than subtle. These are plain globals, each
+readable with a single `mdw` while the target keeps running — halting it
+gives torn reads:
+
+| Symbol | Answers |
+|---|---|
+| `crt_diag` | did the .crt parse, what type, how many banks |
+| `ef_diag` | ROML/ROMH read counts, `$DE00`/`$DE02` writes |
+| `ef_pc_diag`, `ef_code_diag` | which PC wrote the bank register, and the code there |
+| `cpu_reset_diag` | reset vector, `notEXROM`, `notGAME` |
+| `run_diag`, `run_pc_ring` | emulated PC, CPU and VIC registers, frame counter, frame-buffer checksum |
+
+`run_pc_ring` is what turned "black screen" into "jammed at `$092A`" —
+a repeating PC is a loop, a frozen one is a jam, and a checksum that
+never changes separates *drawing black* from *not drawing*.
 
 ## 4. Processor-level 1541 emulation is never stepped
 
