@@ -17,7 +17,8 @@ compiles to exactly what it does today.
 | Slave-side renderer | **working** |
 | Audio verified by capture against a local-sound control | **done** |
 | Cycle-exact *replay* of register writes | **done** |
-| Cycle-exact *oscillators* (reSID-class) | not started |
+| Cycle-exact *oscillators* | **done** |
+| Cycle-exact *envelope* rate counter | not started |
 
 ### Measured on hardware
 
@@ -149,18 +150,99 @@ against a 20 ms budget. Audio compared across all three configurations
 (Lite+local, Lite+offload, SC+cycle-exact) stays within about 1 dB in
 every band, so nothing regressed.
 
-**Oscillator timing — not done.** `DigitalRenderer` still advances its
-phase accumulators once per *output sample* at 44.1 kHz
-(`voice.add = freq / SAMPLE_FREQ * SID_FREQ`), not once per SID clock at
-985 kHz. Hard sync, ring modulation and the noise LFSR are all
-approximated at the output rate, and the filter is a simplified
-single-pole rather than the SID's two-pole.
+**Oscillator timing - done.** `DigitalRenderer` now advances each phase
+accumulator once per SID clock at 985 kHz rather than once per output
+sample at 44.1 kHz, under `SID_CYCLE_EXACT` (on for the slave, off
+everywhere else - a single-chip build cannot afford 22x the oscillator
+work inside the same 20 ms as the 6510 and the VIC).
 
-That is the remaining work, and it is a real DSP task rather than a
-plumbing one: correctness is hard to judge without a reference to
-compare against, and "sounds different" is not the same as "sounds
-right". The slave has the budget for it — 574 µs used of ~20 ms — so
-this is bounded by care, not by cycles.
+What that fixes, and why none of it was reachable at the sample rate:
+
+- **Hard sync** fires on the rising edge of the source oscillator's MSB.
+  Sampled 22 clocks apart that edge is usually missed outright.
+- **Ring modulation** reads the modulator's MSB, which at 22-clock
+  granularity is simply a different waveform.
+- **Noise** is a 23-bit LFSR clocked off accumulator bit 19, so its
+  spectrum tracks the voice frequency. The old path substituted an LCG
+  latched once per output sample - white, but not this noise, and tied
+  to the sample rate instead of the voice.
+- **The filter** is now two-pole (a state-variable filter run at the SID
+  clock, giving low/band/high simultaneously, which is what the mode
+  bits select between) instead of a single-pole IIR with the cutoff
+  register mapped straight to a 0..1 fraction.
+
+Decimation to 44.1 kHz averages the per-clock outputs rather than
+point-sampling them - a box filter, crude but honest, and it is what
+removes the aliasing the old path folded into the audible band.
+
+Measured on hardware, both halves at 504 MHz:
+
+| | per-sample | per-clock |
+|---|---|---|
+| slave render time | 527 us | **8641-9130 us** |
+| of a 20 ms frame | 3% | **45%** |
+| bad frames / overflows | 0 / 0 | 0 / 0 |
+| underruns | - | 1, not accumulating |
+| link failures / recoveries | - | 2 / 2 over 17041 exchanges |
+
+45% of the slave for the SID alone is a lot, and it is affordable only
+because the slave does nothing else. That is the entire argument for the
+split, now actually cashed in.
+
+### What "cycle-exact" still does not cover
+
+The **envelope generator** remains per output sample. Its rates live in
+`EGDivTable` as per-sample divisors, and dividing them again by 22 in
+integer arithmetic destroys them - the fastest release rate becomes 2
+instead of 46. Moving it properly means replacing the representation
+with the chip's rate counter and exponential-decay counter, which is a
+separate change. Envelope granularity here is 22.7 us against attack
+times in milliseconds, so this is the one part where the coarser rate is
+inaudible - but it is called out because "cycle-exact SID" would
+otherwise overclaim.
+
+The **filter cutoff mapping** is an approximation: a monotonic straight
+line with plausible endpoints, not the 6581's measured curve. The real
+curve varies enough between individual chips that a table copied from
+one of them is its own kind of wrong, but this should be stated rather
+than implied.
+
+### How it was verified, and what that does and does not prove
+
+`tests/sid_osc_test.c` compiles `src/sid_osc.h` - the same header the
+renderer includes - on the host and checks properties that identify the
+right answer uniquely: LFSR period exactly 2^23-1, every state visited
+once, all 256 output-tap combinations produced, sync firing once per
+accumulator wrap, noise clocking at exactly 16x that rate. All pass.
+This is the right instrument for these particular bugs, because audio
+hides them: a mistyped tap still sounds like noise.
+
+On hardware, A/B against a `SID_CYCLE_EXACT=OFF` slave on the same board
+and title:
+
+| Band | per-sample | per-clock |
+|---|---|---|
+| overall RMS | -31.4 dB | -27.6 dB |
+| peak | -18.1 dB | -15.0 dB |
+| 40-200 Hz | 23.3 | 26.8 |
+| 200-800 Hz | 5.4 | 7.7 |
+| 800 Hz-3 kHz | -4.6 | -3.2 |
+| 3-8 kHz | -14.9 | -13.3 |
+| 8 kHz+ | -13.7 | -13.0 |
+
+Louder overall by about 3.8 dB, and tilted: the bass gains 3.5 dB where
+the top octave gains 0.7. Both are expected consequences of replacing a
+leaky single-pole filter with a correctly-tuned two-pole one - the old
+filter's cutoff mapping threw away low-mid energy - and the relatively
+smaller gain up top is the direction reduced aliasing would show. No
+clipping, at any point.
+
+**This is a difference, not a proof of improvement.** Judging "better"
+needs a reference rendering of the same tune from reSID, and the disk
+image lives on the board's SD card rather than on the development
+machine, so that comparison has not been made. VICE is installed and the
+comparison is worth doing; it is recorded as outstanding rather than
+skipped over.
 
 ## Sync model
 

@@ -37,6 +37,17 @@ endif()
 
 set(FLASH_MAX_FREQ_MHZ "66" CACHE STRING "Flash clock ceiling in MHz")
 
+# Per-SID-clock oscillators. Defaults on: the slave exists to afford
+# this. Settable so the cheaper renderer can be built for an A/B on
+# identical hardware, which is the only honest way to judge an audio
+# change.
+option(SID_CYCLE_EXACT "Run the SID oscillators at the SID clock rate" ON)
+if(SID_CYCLE_EXACT)
+    set(SID_CYCLE_EXACT 1)
+else()
+    set(SID_CYCLE_EXACT 0)
+endif()
+
 message(STATUS "C2 slave: CPU ${CPU_SPEED} MHz, vreg ${CPU_VOLTAGE}")
 
 # The console must not be able to stall the link.
@@ -96,6 +107,12 @@ target_compile_definitions(frank-c64-slave PRIVATE
     # it unset would silently select M1.
     BOARD_C2
     ENABLE_DEBUG_LOGS=0
+    # Per-SID-clock oscillators, hard sync, ring modulation and noise
+    # LFSR, plus a two-pole filter. Only the slave enables this: it has
+    # a whole RP2350A doing nothing else, where the master runs the
+    # 6510, the VIC and both CIAs inside the same 20 ms. This is the
+    # payoff for the split, and the reason the split was worth making.
+    SID_CYCLE_EXACT=${SID_CYCLE_EXACT}
 )
 
 target_compile_options(frank-c64-slave PRIVATE

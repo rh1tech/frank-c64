@@ -55,11 +55,24 @@ enum {
 // Combined waveform tables
 #include "../SID_wave_tables.h"
 
+// Noise LFSR and edge predicates, shared with tests/sid_osc_test.c
+#include "../sid_osc.h"
+
 #if C2_SID_LINK
 // Defined in sid_link.cpp: the renderer that ships writes to the slave
 // instead of turning them into samples.
 class SIDRenderer;
 SIDRenderer *sid_link_create_renderer(MOS6581 *sid);
+#endif
+
+/*
+ * Per-SID-clock oscillators. Off by default: on a single-chip build the
+ * SID shares 20 ms with the 6510, the VIC and both CIAs, and this costs
+ * roughly 22x more oscillator work. The C2 slave turns it on because it
+ * has an RP2350A doing nothing else.
+ */
+#ifndef SID_CYCLE_EXACT
+#define SID_CYCLE_EXACT 0
 #endif
 
 // RP2350 Audio configuration
@@ -97,6 +110,12 @@ struct DRVoice {
     int32_t eg_level;   // Current EG level, 8.16 fixed
 
     uint32_t noise;     // Last noise output
+
+    /* Cycle-exact path only. The 23-bit noise LFSR the real chip runs,
+     * as opposed to `noise` above which just latches a pseudo-random
+     * byte once per output sample. */
+    uint32_t noise_lfsr;
+    uint16_t noise_out;
 
     bool gate;          // EG gate bit
     bool ring;          // Ring modulation
@@ -138,6 +157,11 @@ private:
     void calc_filter();
     void calc_samples(int count);
     int16_t calc_single_sample();
+#if SID_CYCLE_EXACT
+    int16_t calc_single_sample_exact();
+    int32_t clock_one_sid_cycle(const uint16_t envelope[3]);
+    void calc_filter_exact();
+#endif
 
     bool ready;
     MOS6581 *the_sid;
@@ -168,6 +192,14 @@ private:
     uint32_t samples_per_line_frac;  // Samples per line in 16.16 fixed point
     uint32_t samples_per_cycle_frac; // Samples per SID clock, 16.16
     uint32_t sample_accum;           // Fractional sample accumulator
+
+#if SID_CYCLE_EXACT
+    uint32_t cycle_accum;            // SID clocks owed to this sample, 16.16
+    float svf_lp, svf_bp;            // State-variable filter integrators
+    float svf_f, svf_q;              // Tuning, recomputed when fc/res change
+    uint16_t svf_fc_cached;
+    uint8_t  svf_res_cached;
+#endif
 
     bool is6581;
 };
@@ -479,6 +511,8 @@ void DigitalRenderer::Reset()
         voice[v].a_add = voice[v].d_sub = voice[v].r_sub = sid_cycles_frac / MOS6581::EGDivTable[0];
         voice[v].gate = voice[v].ring = voice[v].test = voice[v].sync = false;
         voice[v].noise = 0x7ffff8;
+        voice[v].noise_lfsr = SID_NOISE_SEED;
+        voice[v].noise_out = 0;
     }
 
     f_fc = f_res = 0;
@@ -491,6 +525,15 @@ void DigitalRenderer::Reset()
     memset(sample_res_filt, 0, SAMPLE_BUF_SIZE);
 
     sample_accum = 0;
+
+#if SID_CYCLE_EXACT
+    cycle_accum = 0;
+    svf_lp = svf_bp = 0.0f;
+    svf_fc_cached = 0xffff;    // force calc_filter_exact() on the first sample
+    svf_res_cached = 0xff;
+    svf_f = 0.0f;
+    svf_q = 1.0f;
+#endif
 }
 
 void DigitalRenderer::Pause()
@@ -811,13 +854,280 @@ int16_t DigitalRenderer::calc_single_sample()
     return (int16_t)output;
 }
 
+#if SID_CYCLE_EXACT
+
+/*
+ *  Cycle-exact oscillators.
+ *
+ *  The renderer above advances each phase accumulator once per *output*
+ *  sample at 44.1 kHz, adding freq * (SID_FREQ / SAMPLE_FREQ) at a time.
+ *  The real chip adds `freq` once per SID clock at 985 kHz. Three things
+ *  break when 22 clocks are collapsed into one step, and all three are
+ *  audible:
+ *
+ *   - Hard sync fires on the *rising edge* of the source oscillator's
+ *     MSB. Sampled 22 clocks apart that edge is usually missed entirely,
+ *     and when it is caught it is caught late.
+ *   - Ring modulation reads the modulator's MSB, which at 22-clock
+ *     granularity is a different waveform.
+ *   - Noise is a 23-bit LFSR clocked off accumulator bit 19. The
+ *     per-sample path substitutes an LCG latched once per sample, which
+ *     is white but is not *this* noise, and its spectrum moves with the
+ *     sample rate instead of with the voice frequency.
+ *
+ *  Everything here therefore runs per SID clock. The per-clock outputs
+ *  are then averaged over the sample period rather than point-sampled -
+ *  a box filter, which is crude as anti-aliasing goes but is honest
+ *  decimation rather than none, and it is what removes the aliasing the
+ *  old path folded back into the audible band.
+ *
+ *  What is NOT per-clock: the envelope generator. Its rates live in
+ *  EGDivTable as per-sample divisors, and dividing them again by 22
+ *  in integer arithmetic loses most of their precision - the fastest
+ *  release rate becomes 2 instead of 46. Moving it properly means
+ *  replacing the rate representation with the chip's rate-counter and
+ *  exponential-decay counter, which is a separate change. Envelope
+ *  granularity is 22.7 us here, against attack times measured in
+ *  milliseconds, so this is the one place where the coarser rate is
+ *  inaudible. It is called out rather than quietly left because
+ *  "cycle-exact SID" would otherwise overclaim.
+ */
+
+/*
+ *  Chamberlin state-variable filter, run at the SID clock rate.
+ *
+ *  The old filter was a single-pole IIR with the cutoff mapped straight
+ *  from the register as a 0..1 fraction, which is neither the right
+ *  order nor the right frequency. The SID's is two-pole, 12 dB/octave,
+ *  with simultaneous low/band/high outputs - which is exactly what an
+ *  SVF gives, and the mode bits select which of the three to sum.
+ *
+ *  Running it at 985 kHz rather than 44.1 kHz keeps it far from its
+ *  stability limit: f = 2*sin(pi*fc/fs) is at most about 0.08 for a
+ *  12 kHz cutoff, where at 44.1 kHz the same cutoff would sit at 1.4 and
+ *  the filter would simply blow up.
+ *
+ *  The fc mapping is an approximation. The real 6581 curve is a measured
+ *  table with large part-to-part variation, and the 8580's is close to
+ *  linear; without a reference chip to compare against, a monotonic
+ *  straight line with the right endpoints is the honest choice, and
+ *  pretending to more precision than that would be worse than saying so.
+ */
+void DigitalRenderer::calc_filter_exact()
+{
+    if (f_fc == svf_fc_cached && f_res == svf_res_cached) {
+        return;                       // trig is not free; fc changes rarely
+    }
+    svf_fc_cached = f_fc;
+    svf_res_cached = f_res;
+
+    float fc_hz;
+    if (is6581) {
+        fc_hz = 220.0f + (float)f_fc * 5.7f;      // ~220 Hz .. ~11.9 kHz
+    } else {
+        fc_hz = 30.0f + (float)f_fc * 5.8f;       // ~30 Hz .. ~11.9 kHz
+    }
+
+    svf_f = 2.0f * sinf((float)M_PI * fc_hz / (float)SID_FREQ);
+
+    /* Q from 0.707 (no resonance) up to about 1.7 at res 15. */
+    float q = 0.707f + (float)f_res * (1.7f - 0.707f) / 15.0f;
+    svf_q = 1.0f / q;
+}
+
+/*
+ *  One SID clock. Returns this cycle's mixed output in the same units
+ *  the per-sample path produces, so the two are directly comparable and
+ *  the master volume / clamp stage below is shared.
+ */
+int32_t DigitalRenderer::clock_one_sid_cycle(const uint16_t envelope[3])
+{
+    uint32_t prev_count[3];
+
+    /* Pass 1: advance every accumulator before any sync is applied.
+     * Doing it voice-by-voice would make voice 0's sync see voice 2's
+     * accumulator from this cycle and voice 1's from the last one. */
+    for (unsigned j = 0; j < 3; ++j) {
+        DRVoice *v = &voice[j];
+        prev_count[j] = v->count;
+        if (!v->test) {
+            v->count = (v->count + v->freq) & 0xffffff;
+        }
+    }
+
+    /* Pass 2: hard sync, on the rising edge of the source MSB. */
+    for (unsigned j = 0; j < 3; ++j) {
+        DRVoice *v = &voice[j];
+        if (v->sync && sid_sync_edge(prev_count[j], v->count)) {
+            v->mod_to->count = 0;
+        }
+    }
+
+    int32_t sum_output = 0;
+    int32_t sum_input_filter = 0;
+
+    for (unsigned j = 0; j < 3; ++j) {
+        DRVoice *v = &voice[j];
+        uint16_t output;
+
+        switch (v->wave) {
+            case WAVE_TRI: {
+                uint32_t ctrl = v->count;
+                if (v->ring) {
+                    ctrl ^= v->mod_by->count;
+                }
+                output = (ctrl & 0x800000) ? ((v->count >> 7) ^ 0xffff)
+                                           : (v->count >> 7);
+                break;
+            }
+            case WAVE_SAW:
+                output = v->count >> 8;
+                break;
+            case WAVE_RECT:
+                output = (v->test || (v->count >> 12) >= v->pw) ? 0xffff : 0;
+                break;
+            case WAVE_TRISAW:
+                output = the_sid->TriSawTable[v->count >> 12];
+                if (is6581) {
+                    v->count &= 0x7fffff | (output << 8);
+                }
+                break;
+            case WAVE_TRIRECT:
+                if (v->test || (v->count >> 12) >= v->pw) {
+                    uint32_t ctrl = v->count;
+                    if (v->ring) {
+                        ctrl ^= ~(v->mod_by->count) & 0x800000;
+                    }
+                    output = the_sid->TriRectTable[ctrl >> 12];
+                } else {
+                    output = 0;
+                }
+                break;
+            case WAVE_SAWRECT:
+                output = (v->test || (v->count >> 12) >= v->pw)
+                       ? the_sid->SawRectTable[v->count >> 12] : 0;
+                if (is6581) {
+                    v->count &= 0x7fffff | (output << 8);
+                }
+                break;
+            case WAVE_TRISAWRECT:
+                output = (v->test || (v->count >> 12) >= v->pw)
+                       ? the_sid->TriSawRectTable[v->count >> 12] : 0;
+                if (is6581) {
+                    v->count &= 0x7fffff | (output << 8);
+                }
+                break;
+            case WAVE_NOISE:
+                /* The register shifts when accumulator bit 19 rises. The
+                 * output is only re-read then, so it holds between
+                 * shifts exactly as the chip does. */
+                if (sid_noise_clock_edge(prev_count[j], v->count)) {
+                    v->noise_lfsr = sid_noise_step(v->noise_lfsr);
+                    v->noise_out = sid_noise_output(v->noise_lfsr);
+                }
+                output = v->noise_out;
+                break;
+            default:
+                output = 0x8000;
+                break;
+        }
+
+        int32_t contrib = (int32_t)(int16_t)(output ^ 0x8000) * envelope[j];
+
+        if (res_filt & (1 << j)) {
+            sum_input_filter += contrib;
+        } else if (j != 2 || (mode_vol & 0x80) == 0) {
+            sum_output += contrib;
+        }
+    }
+
+    /* Two-pole SVF. lp/bp are the integrator states; hp falls out. */
+    float in = (float)sum_input_filter;
+    svf_lp += svf_f * svf_bp;
+    float hp = in - svf_lp - svf_q * svf_bp;
+    svf_bp += svf_f * hp;
+
+    int32_t filtered = 0;
+    if (mode_vol & 0x10) filtered += (int32_t)svf_lp;
+    if (mode_vol & 0x20) filtered += (int32_t)svf_bp;
+    if (mode_vol & 0x40) filtered += (int32_t)hp;
+
+    return sum_output + filtered;
+}
+
+int16_t DigitalRenderer::calc_single_sample_exact()
+{
+    /* Envelope once per output sample - see the note above. */
+    uint16_t envelope[3];
+    for (unsigned j = 0; j < 3; ++j) {
+        DRVoice *v = &voice[j];
+        switch (v->eg_state) {
+            case EG_ATTACK:
+                v->eg_level += v->a_add;
+                if (v->eg_level > 0xffffff) {
+                    v->eg_level = 0xffffff;
+                    v->eg_state = EG_DECAY_SUSTAIN;
+                }
+                break;
+            case EG_DECAY_SUSTAIN:
+                v->eg_level -= v->d_sub >> MOS6581::EGDRShift[v->eg_level >> 16];
+                if (v->eg_level < v->s_level) {
+                    v->eg_level = v->s_level;
+                }
+                break;
+            case EG_RELEASE:
+                v->eg_level -= v->r_sub >> MOS6581::EGDRShift[v->eg_level >> 16];
+                if (v->eg_level < 0) {
+                    v->eg_level = 0;
+                }
+                break;
+        }
+        envelope[j] = v->eg_level >> 16;
+    }
+
+    /* How many SID clocks this output sample is worth. Fractional, so
+     * the 22.34:1 ratio does not drift into a pitch error. */
+    cycle_accum += sid_cycles_frac;
+    unsigned n = cycle_accum >> 16;
+    cycle_accum &= 0xffff;
+    if (n == 0) {
+        n = 1;
+    }
+
+    int32_t acc = 0;
+    for (unsigned i = 0; i < n; ++i) {
+        acc += clock_one_sid_cycle(envelope);
+    }
+    acc /= (int32_t)n;                    // box-filter decimation
+
+    int32_t output = (acc * (mode_vol & 0xf)) >> 16;
+    if (is6581) {
+        output += 128;
+    }
+    if (output > 32767) {
+        output = 32767;
+    } else if (output < -32768) {
+        output = -32768;
+    }
+    return (int16_t)output;
+}
+
+#endif /* SID_CYCLE_EXACT */
+
 void DigitalRenderer::calc_samples(int count)
 {
     // Debug: track sample generation rate
     calc_filter();
+#if SID_CYCLE_EXACT
+    calc_filter_exact();
+#endif
 
     for (int i = 0; i < count; ++i) {
+#if SID_CYCLE_EXACT
+        int16_t sample = calc_single_sample_exact();
+#else
         int16_t sample = calc_single_sample();
+#endif
 
         // Output to I2S (stereo, same on both channels)
         sid_add_sample(sample, sample);
