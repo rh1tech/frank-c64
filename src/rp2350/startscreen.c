@@ -333,6 +333,12 @@ static void draw_string_shadow(int x, int y, const char *str, uint8_t color) {
     }
 }
 
+// Public entry point: lets overlays reuse this font instead of shipping
+// a second copy of one. See startscreen.h.
+void startscreen_draw_string(int x, int y, const char *str, uint8_t color) {
+    draw_string_shadow(x, y, str, color);
+}
+
 // Get string width in pixels
 static int string_width(const char *str) {
     return strlen(str) * CHAR_WIDTH;
@@ -444,7 +450,7 @@ int startscreen_show(startscreen_info_t *info) {
 
 #ifdef PSRAM_MAX_FREQ_MHZ
     snprintf(line, sizeof(line), "PSRAM: %lu MHz", (unsigned long)info->psram_mhz);
-    draw_centered_shadow(line, text_y, line, COLOR_TEXT_WHITE);
+    draw_centered_shadow(text_y, line, COLOR_TEXT_WHITE);
     text_y += LINE_HEIGHT + 2;
 #endif
 

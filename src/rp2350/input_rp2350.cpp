@@ -17,7 +17,25 @@
 extern "C" {
 #include "debug_log.h"
 #include "pico/stdlib.h"
+
+// The NES/SNES pad and the PS/2 keyboard are board features, not
+// universal ones: on FRANK Core 2 their GPIOs are the inter-processor
+// link, so neither header exists and neither driver is built. Both are
+// gated the same way rather than one being stubbed and the other
+// #ifdef'd — there are only a handful of call sites, and a stub would
+// still need fake NESPAD_GPIO_* pin numbers, which is exactly the kind
+// of definition that later gets used by accident.
+//
+// Defaults to on: every board except C2 has the header, and a build that
+// forgot to define this should keep its gamepad rather than silently
+// lose it.
+#ifndef ENABLE_NESPAD
+#define ENABLE_NESPAD 1
+#endif
+
+#if ENABLE_NESPAD
 #include "nespad/nespad.h"
+#endif
 
 #if ENABLE_PS2_KEYBOARD
 #include "ps2kbd/ps2kbd_wrapper.h"
@@ -409,7 +427,9 @@ void input_rp2350_init(void)
     input_state.joy_port = 2;
 
     // Initialize gamepad
+#if ENABLE_NESPAD
     nespad_begin(CPU_CLOCK_MHZ * 1000, NESPAD_GPIO_CLK, NESPAD_GPIO_DATA, NESPAD_GPIO_LATCH);
+#endif
 
 #if ENABLE_PS2_KEYBOARD
     // Initialize PS/2 keyboard
@@ -531,6 +551,8 @@ static void set_c64_key(int c64_key, bool pressed) {
 }
 
 // map NES pad state to C64 joystick format
+// (uses DPAD_* from nespad.h, so it goes with the driver)
+#if ENABLE_NESPAD
 inline static uint8_t map_nes_to_c64(uint32_t pad) {
     uint8_t joy = 0xFF;  // All released
     if ((pad & DPAD_UP) && (pad & DPAD_DOWN)) return joy;
@@ -542,6 +564,7 @@ inline static uint8_t map_nes_to_c64(uint32_t pad) {
     if (pad & (DPAD_A | DPAD_B)) joy &= ~0x10;  // A or B -> Fire
     return joy;
 }
+#endif // ENABLE_NESPAD
 
 void input_rp2350_poll_no_c64_acts()
 {
@@ -720,7 +743,10 @@ void input_rp2350_poll_no_c64_acts()
 
 // Ctrl+Alt+Delete triggers C64 reset
     static bool reset_combo_was_active = false;
-    bool reset_combo = ps2kbd_is_reset_combo();
+    bool reset_combo = false;
+#if ENABLE_PS2_KEYBOARD
+    reset_combo = ps2kbd_is_reset_combo();
+#endif
 #ifdef USB_HID_ENABLED
     reset_combo = reset_combo || usbhid_wrapper_is_reset_combo();
 #endif
@@ -744,7 +770,11 @@ void input_rp2350_poll_no_c64_acts()
     unsigned char usb_key;
     while (usbhid_wrapper_get_key(&usb_pressed, &usb_key)) {
         if (usb_key == 0xF9) {  // F9
-            if (pressed && !f9_was_pressed) {
+            // usb_pressed, not the PS/2 loop's `pressed`: this is the USB
+            // event loop. Reading the PS/2 variable here compiled only
+            // because both are in scope, and made F9 over USB depend on
+            // whatever the last PS/2 key event happened to be.
+            if (usb_pressed && !f9_was_pressed) {
                 input_state.joy_port = (input_state.joy_port == 1) ? 2 : 1;
                 if (input_state.joy_port == 2) {
                     MII_DEBUG_PRINTF("Gamepads: Pad1->Port2, Pad2->Port1 (default)\n");
@@ -752,7 +782,7 @@ void input_rp2350_poll_no_c64_acts()
                     MII_DEBUG_PRINTF("Gamepads: Pad1->Port1, Pad2->Port2 (swapped)\n");
                 }
             }
-            f9_was_pressed = pressed;
+            f9_was_pressed = usb_pressed;
             continue;
         }
         // F10 toggles disk UI
@@ -804,15 +834,21 @@ void input_rp2350_poll_no_c64_acts()
                         disk_ui_select();
                     } else if (usb_key == 0x1B) {  // Escape - close UI
                         disk_ui_hide();
-                    } else if (key == 'D') {
+                    // usb_key throughout: these five tested the PS/2
+                    // loop's `key` instead, so over USB the disk browser's
+                    // delete, Home, End, PageUp and PageDown fired off
+                    // whatever the last PS/2 keypress was rather than the
+                    // USB one. It compiled because both variables are in
+                    // scope on a PS/2-enabled build.
+                    } else if (usb_key == 'D') {
                         disk_ui_delete();
-                    } else if (key == 0xE4) {  // Home
+                    } else if (usb_key == 0xE4) {  // Home
                         disk_ui_home();
-                    } else if (key == 0xE5) {  // End
+                    } else if (usb_key == 0xE5) {  // End
                         disk_ui_end();
-                    } else if (key == 0xE2) {  // PageUp
+                    } else if (usb_key == 0xE2) {  // PageUp
                         disk_ui_page_up();
-                    } else if (key == 0xE6) {  // PageDown
+                    } else if (usb_key == 0xE6) {  // PageDown
                         disk_ui_page_down();
                     }
                 } else if (state == DISK_UI_SELECT_ACTION) {
@@ -899,17 +935,25 @@ void input_rp2350_poll_no_c64_acts()
 #endif
 
     // Poll both NES gamepads
-    nespad_read();
-
     // Map NES pad to C64 joystick format
     // NES button masks (from nespad.h):
     //   DPAD_UP=0x000100, DPAD_DOWN=0x000400, DPAD_LEFT=0x001000, DPAD_RIGHT=0x004000
     //   DPAD_A=0x000001, DPAD_B=0x000004, DPAD_START=0x000040, DPAD_SELECT=0x000010
     // C64 joystick: Up=0x01, Down=0x02, Left=0x04, Right=0x08, Fire=0x10
+#if ENABLE_NESPAD
+    nespad_read();
 
     // Map both NES gamepads
     uint8_t gamepad1_joy = map_nes_to_c64(nespad_state);
     uint8_t gamepad2_joy = map_nes_to_c64(nespad_state2);
+#else
+    // No pad header on this board (C2: those GPIOs are the link). 0x1F is
+    // "nothing pressed" in the active-low convention used below, so the
+    // USB and keyboard merges downstream behave exactly as they do on a
+    // board with no pad plugged in.
+    uint8_t gamepad1_joy = 0x1F;
+    uint8_t gamepad2_joy = 0x1F;
+#endif
 
 #ifdef USB_HID_ENABLED
     // Merge USB gamepad input (active-low, so AND the values)
