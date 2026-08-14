@@ -176,46 +176,59 @@ The audio has since been verified against a `C2_LOCAL_SOUND=1` control
 on the same board, with a tune actually playing: spectra match within
 0.5 dB in every band. See docs/C2_SID_SPLIT.md.
 
-## 3. EasyFlash cartridges boot the cartridge, then fall through to BASIC
+## 3. Idle joysticks reported phantom keypresses — FIXED
 
-`/c64/pop.crt` (Prince of Persia, Mr. SID) ends at the BASIC prompt. The
-obvious reading — "unsupported cartridge type" — is **wrong**, and the
-earlier note here saying so has been removed.
+`input_state.joystick1/2` used `0x1F` as "nothing pressed". A C64
+joystick line reads **high** when idle, and CIA1 port B ANDs `Joystick1`
+into the *keyboard* read:
 
-Measured over SWD with the diagnostics now in `Cartridge.cpp` and
-`CPUC64.cpp`:
-
-| | |
-|---|---|
-| `crt_diag[0]` | 1 — the CRT **loaded successfully** |
-| `crt_diag[1]` | 32 — EasyFlash, which *is* handled |
-| header EXROM/GAME | 1 / 0 — Ultimax |
-| `cpu_reset_diag[0]` | **$E000** — the reset vector came from the cartridge |
-| `cpu_reset_diag[1..2]` | notEXROM 1, notGAME 0 — Ultimax active at reset |
-
-So the file parses, all 64+ CHIP packets load into PSRAM, the cartridge
-is banked in, Ultimax is entered, and the 6510 starts executing the
-cartridge's own boot code at `$E000`. Everything up to that point works.
-
-What then happens is that the machine ends up at a genuine KERNAL boot
-("38911 BASIC BYTES FREE"). That points at the EasyFlash **bank and mode
-register emulation** — `$DE00` (bank) and `$DE02` (mode/MXG) in
-`CartridgeEasyFlash` — rather than at loading: the cartridge's startup
-code runs, does not find the machine state it expects, and disables
-itself.
-
-Next: log writes to `$DE00`/`$DE02` with the bank and MXG values, and
-compare the sequence against the EasyFlash specification's Table 2.4/2.5.
-The relevant code is `CartridgeEasyFlash::WriteIO1`/`WriteIO2` and
-`update_config()`.
-
-Two diagnostics were needed to get this far and are worth keeping, since
-the C2 master has no console:
-
-```sh
-mdw <&crt_diag> 8         # result, type, exrom, game, then the CHIP packet
-mdw <&cpu_reset_diag> 3   # reset vector, notEXROM, notGAME
+```c
+return (ret | (prb & ddrb)) & Joystick1;   // src/CIA.cpp:256
 ```
+
+So bits 5..7 of every keyboard column read as pressed, on every row, all
+the time. Fixed to `0xFF` in both the initialiser and the C2 no-pad path.
+
+Found via `/c64/pop.crt` (Prince of Persia, EasyFlash), which ends at the
+BASIC prompt. Snapshotting the cartridge's RAM-resident loader out of
+screen memory — it is overwritten the instant the cartridge gives up —
+disassembles to the standard "hold a key to disable the cartridge" check:
+
+```
+0408: LDA #$07 / STA $DE02      ; 16K mode
+040D: LDA #$7F / STA $DC00      ; select keyboard row 7
+041B: LDA $DC01                 ; read columns
+0424: AND #$E0 / CMP #$E0
+0428: BNE $043E                 ; a key is held -> disable
+043E: LDA #$04 / STA $DE02      ; cartridge OFF
+0443: JMP ($FFFC)               ; reset
+0446: ...      / JSR $8000      ; otherwise run the game
+```
+
+Measured before and after, same board, same image:
+
+| | before | after |
+|---|---|---|
+| ROML reads | **0** | **51818** |
+| `$DE00` bank writes | none | `$1A`, twice |
+| `$DE02 = $04` (self-disable) | yes | no |
+
+The cartridge now boots and runs its own code. It is worth noting how
+broad this was: any program polling the keyboard saw ghost presses in
+columns 5-7, which on row 7 are RUN/STOP, Q and C=.
+
+### Still open: this cartridge stalls after booting
+
+`pop.crt` gets past the check, bank-switches, executes ~52k ROML reads,
+then stops touching the cartridge entirely and leaves a black screen.
+Frozen `ef_diag` counters mean the CPU has left cartridge space — either
+running decompressed code from RAM, or lost. That is a separate defect
+from the one fixed here, and it is not a loading problem: the image
+parses, banks in and executes.
+
+The diagnostics used to get here are still in the tree and readable with
+one `mdw` each, since the C2 master has no console:
+`crt_diag`, `cpu_reset_diag`, `ef_diag`, `ef_pc_diag`, `ef_code_diag`.
 
 ## 4. Processor-level 1541 emulation is never stepped
 

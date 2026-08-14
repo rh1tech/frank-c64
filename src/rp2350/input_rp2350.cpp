@@ -420,8 +420,14 @@ void input_rp2350_init(void)
     memset(input_state.rev_matrix, 0xFF, sizeof(input_state.rev_matrix));
 
     // Initialize joysticks (all directions/buttons released)
-    input_state.joystick1 = 0x1F;
-    input_state.joystick2 = 0x1F;
+    /* 0xFF, not 0x1F. A C64 joystick line reads high when not pressed,
+     * and CIA1 port B ANDs Joystick1 into the *keyboard* read
+     * (src/CIA.cpp:256) - so leaving bits 5..7 low makes every keyboard
+     * row report phantom keys held. Cartridges that check "is a key
+     * held?" at boot then disable themselves, and any program polling
+     * the keyboard sees ghost presses. */
+    input_state.joystick1 = 0xFF;
+    input_state.joystick2 = 0xFF;
 
     // Default to joystick port 2 (most games use this)
     input_state.joy_port = 2;
@@ -947,12 +953,11 @@ void input_rp2350_poll_no_c64_acts()
     uint8_t gamepad1_joy = map_nes_to_c64(nespad_state);
     uint8_t gamepad2_joy = map_nes_to_c64(nespad_state2);
 #else
-    // No pad header on this board (C2: those GPIOs are the link). 0x1F is
-    // "nothing pressed" in the active-low convention used below, so the
-    // USB and keyboard merges downstream behave exactly as they do on a
-    // board with no pad plugged in.
-    uint8_t gamepad1_joy = 0x1F;
-    uint8_t gamepad2_joy = 0x1F;
+    // No pad header on this board (C2: those GPIOs are the link).
+    // 0xFF, not 0x1F: these values reach CIA1 port B, which ANDs them
+    // into the keyboard read, so the unused upper bits must read high.
+    uint8_t gamepad1_joy = 0xFF;
+    uint8_t gamepad2_joy = 0xFF;
 #endif
 
 #ifdef USB_HID_ENABLED

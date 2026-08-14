@@ -21,6 +21,28 @@
 #include "sysdeps.h"
 
 #include "Cartridge.h"
+
+/*
+ * EasyFlash register trace, readable over SWD.
+ *
+ * [0]  total writes to $DE00/$DE02
+ * [1]  ROML reads, [2] ROMH reads, [3] $DF00 RAM reads, [4] RAM writes
+ * [5..] one word per write, earliest first:
+ *         bits 31..24 register offset ($00 = bank, $02 = mode)
+ *         bits 23..16 value written
+ *         bits 15..8  resulting bank
+ *         bits 7..0   (notEXROM << 1) | notGAME
+ *
+ * Only the first writes are kept: the interesting part of an EasyFlash
+ * boot is the opening sequence, and a ring would lose exactly that.
+ */
+uint32_t ef_diag[24];
+
+/* PC / register / value for the first cartridge control writes. */
+uint32_t ef_pc_diag[8];
+
+/* 128 bytes of the RAM-resident loader, snapshotted on its first poke. */
+uint8_t ef_code_diag[128];
 #include <hardware/flash.h>
 #include <pico/multicore.h>
 
@@ -537,6 +559,7 @@ uint8_t CartridgeEasyFlash::ReadROML(uint16_t adr, uint8_t ram_byte, bool notLor
 	// - 16K mode:   /GAME=0, /EXROM=0 -> ROML when LORAM high
 	// - Ultimax:    /GAME=0, /EXROM=1 -> ROML always visible
 
+	ef_diag[1]++;
 	if (!notEXROM) {
 		// 8K or 16K mode: ROML at $8000 only when LORAM high
 		return notLoram ? roml[bank * BANK_SIZE + adr] : ram_byte;
@@ -555,6 +578,7 @@ uint8_t CartridgeEasyFlash::ReadROMH(uint16_t adr, uint8_t ram_byte, uint8_t bas
 	// - 16K mode:   /GAME=0, /EXROM=0 -> ROMH at $A000 when HIRAM high
 	// - Ultimax:    /GAME=0, /EXROM=1 -> ROMH at $E000 always visible
 
+	ef_diag[2]++;
 	if (!notGAME && !notEXROM) {
 		// 16K mode: ROMH at $A000 only when HIRAM high
 		return notHiram ? romh[bank * BANK_SIZE + adr] : ram_byte;
@@ -589,6 +613,14 @@ void CartridgeEasyFlash::WriteIO1(uint16_t adr, uint8_t byte)
 		mode = byte & 0x87;  // Mask valid bits
 		UpdateMemConfig();
 	}
+
+	if (ef_diag[0] < 19) {
+		ef_diag[5 + ef_diag[0]] =
+			((uint32_t)(adr & 0x03) << 24) | ((uint32_t)byte << 16) |
+			((uint32_t)bank << 8) |
+			(uint32_t)((notEXROM ? 2 : 0) | (notGAME ? 1 : 0));
+	}
+	ef_diag[0]++;
 }
 
 uint8_t CartridgeEasyFlash::ReadIO2(uint16_t adr, uint8_t bus_byte)
@@ -597,12 +629,14 @@ uint8_t CartridgeEasyFlash::ReadIO2(uint16_t adr, uint8_t bus_byte)
 	// "An EasyFlash cartridge has 256 Bytes of RAM. This memory is always visible.
 	//  It can be used to save small portions of code or data...
 	//  The RAM is located at $DF00."
+	ef_diag[3]++;
 	return ram[adr & 0xff];
 }
 
 void CartridgeEasyFlash::WriteIO2(uint16_t adr, uint8_t byte)
 {
 	// Per official docs: RAM at $DF00-$DFFF is always writable
+	ef_diag[4]++;
 	ram[adr & 0xff] = byte;
 }
 
@@ -660,6 +694,7 @@ uint32_t crt_diag[8];
 
 /* Filled by MOS6510::Reset(): reset vector, notEXROM, notGAME. */
 uint32_t cpu_reset_diag[3];
+
 
 Cartridge * Cartridge::FromFile(const std::string & path, std::string & ret_error_msg)
 {

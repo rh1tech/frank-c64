@@ -522,6 +522,31 @@ void MOS6510::write_byte_io(uint16_t adr, uint8_t byte)
 				the_cia2->WriteRegister(adr & 0x0f, byte);
 				return;
 			case 0xe:	// Cartridge I/O 1 (or open)
+				{
+					/* Where the CPU was when it poked the cartridge's
+					 * control registers. An EasyFlash boot that switches
+					 * the cartridge off tells you nothing on its own -
+					 * what matters is whether the cartridge's own code
+					 * asked for it, or whether control had already been
+					 * lost to the KERNAL. */
+					extern uint32_t ef_pc_diag[8];
+					extern uint8_t  ef_code_diag[128];
+					static unsigned ef_pc_n = 0;
+					if (ef_pc_n < 8) {
+						ef_pc_diag[ef_pc_n++] = ((uint32_t)pc << 16) |
+						                        ((adr & 0xff) << 8) | byte;
+					}
+					/* Snapshot the loader on the first poke. It lives in
+					 * screen RAM at $0400, which BASIC overwrites the
+					 * moment the cartridge switches itself off - so by
+					 * the time anything can be read back over SWD, the
+					 * code that made the decision is gone. */
+					if (ef_pc_n == 1) {
+						for (unsigned i = 0; i < 128; ++i) {
+							ef_code_diag[i] = ram[0x0400 + i];
+						}
+					}
+				}
 				the_cart->WriteIO1(adr & 0xff, byte);
 				return;
 			case 0xf:	// Cartridge I/O 2 (or open)
