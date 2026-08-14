@@ -21,9 +21,21 @@
     __stack (== StackTop)
 */
 
+/*
+ * FRANK C64: a copy of the SDK's rp2350 memmap_default.ld with the hot
+ * emulation path relocated into SRAM. Every difference from the stock
+ * script is marked "FRANK C64". Re-syncing against a newer SDK means
+ * copying its memmap_default.ld over this file and re-applying those
+ * three marked hunks.
+ *
+ * Wired up by CMakeLists.txt via pico_set_linker_script(), RP2350 only.
+ */
+
 MEMORY
 {
-    FLASH(rx) : ORIGIN = 0x10000000, LENGTH = 4096k
+    /* FRANK C64: kept as the SDK's include so the flash length tracks
+     * PICO_FLASH_SIZE_BYTES — the Core 2 master carries 16 MB, not 4. */
+    INCLUDE "pico_flash_region.ld"
     RAM(rwx) : ORIGIN =  0x20000000, LENGTH = 512k
     SCRATCH_X(rwx) : ORIGIN = 0x20080000, LENGTH = 4k
     SCRATCH_Y(rwx) : ORIGIN = 0x20081000, LENGTH = 4k
@@ -60,7 +72,19 @@ SECTIONS
          * FLASH ... we will include any thing excluded here in .data below by default */
         *(.init)
         *libgcc.a:cmse_nonsecure_call.o
-        *(EXCLUDE_FILE(*libgcc.a: *libc.a:*lib_a-mem*.o *libm.a:) .text*)
+        /*
+         * FRANK C64: the emulator's hot translation units are excluded
+         * here so the .data rule below can claim them for SRAM. The
+         * linker assigns each input section to the FIRST output section
+         * that matches, so without this exclusion they would be taken by
+         * flash and the .data rule would never see them.
+         *
+         * Keep this list and the one in .data in step.
+         */
+        *(EXCLUDE_FILE(*libgcc.a: *libc.a:*lib_a-mem*.o *libm.a:
+                       *CPUC64.cpp.o *VIC.cpp.o *CIA.cpp.o
+                       *C64_rp2350.cpp.o *SID_rp2350.cpp.o
+                       *Display_rp2350.cpp.o) .text*)
         *(.fini)
         /* Pull all c'tors into .text */
         *crtbegin.o(.ctors)
@@ -167,8 +191,34 @@ SECTIONS
 
         *(.time_critical*)
 
+        /*
+         * FRANK C64: the hot emulation path, resident in SRAM.
+         *
+         * Only .text moves. Their .rodata stays in flash on purpose:
+         * C64_rp2350.cpp carries the 16 KB 1541 drive ROM that is never
+         * read while the drive CPU is not stepped, and SID_rp2350.cpp
+         * carries 64 KB of combined-waveform tables most tunes never
+         * touch. Data worth making resident is marked EMU_RAM_DATA at
+         * its definition instead — see src/rp2350/ram_placement.h.
+         *
+         * ARM switch dispatch uses tbb/tbh with the jump table inline in
+         * .text, so the 6510's 256-way dispatch table travels with the
+         * code rather than being left behind in flash .rodata.
+         */
+        . = ALIGN(4);
+        __emu_ram_text_start__ = .;
+        *CPUC64.cpp.o(.text*)           /* 6510 interpreter             */
+        *VIC.cpp.o(.text*)              /* VIC-II line renderer         */
+        *CIA.cpp.o(.text*)              /* both CIAs                    */
+        *C64_rp2350.cpp.o(.text*)       /* the per-frame run loop       */
+        *SID_rp2350.cpp.o(.text*)       /* SID sample generation        */
+        *Display_rp2350.cpp.o(.text*)   /* framebuffer accessors        */
+        . = ALIGN(4);
+        __emu_ram_text_end__ = .;
+
         /* remaining .text and .rodata; i.e. stuff we exclude above because we want it in RAM */
         *(.text*)
+
         . = ALIGN(4);
         *(.rodata*)
         . = ALIGN(4);
@@ -296,6 +346,25 @@ SECTIONS
 
     ASSERT( __binary_info_header_end - __logical_binary_start <= 1024, "Binary info must be in first 1024 bytes of the binary")
     ASSERT( __embedded_block_end - __logical_binary_start <= 4096, "Embedded block must be in first 4096 bytes of the binary")
+
+    /*
+     * FRANK C64: prove the relocation actually happened.
+     *
+     * Overflowing RAM is caught by the linker. The failure this guards
+     * against is the opposite and silent: if a source file is renamed,
+     * or a different generator emits ".obj" instead of ".o", the
+     * patterns above match nothing, every rule still resolves, the build
+     * succeeds — and the emulator quietly runs from flash again at half
+     * speed with no diagnostic and no size change large enough to
+     * notice.
+     *
+     * 32 KB is well under what the listed objects contribute (~68 KB)
+     * and well over zero, so it catches "matched nothing" and "matched
+     * almost nothing" without needing an update every time the list
+     * changes.
+     */
+    ASSERT( __emu_ram_text_end__ - __emu_ram_text_start__ >= 32K,
+        "FRANK C64: the hot emulation path is NOT resident in SRAM - the object-file patterns in memmap.ld matched (almost) nothing")
 
     /* todo assert on extra code */
 }

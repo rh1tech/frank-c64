@@ -13,9 +13,12 @@
  */
 
 #include "ROM_data.h"
+#include "ram_placement.h"
 
 // BASIC ROM
-const uint8_t BuiltinBasicROM[BASIC_ROM_SIZE] __aligned(4) = {
+// Resident in SRAM: the 6510 fetches from here whenever BASIC is banked
+// in, which is most of the time at the READY prompt and in BASIC games.
+const uint8_t BuiltinBasicROM[BASIC_ROM_SIZE] __aligned(4) EMU_RAM_DATA = {
  0x94, 0xe3, 0x7b, 0xe3, 0x43, 0x42, 0x4d, 0x42,
  0x41, 0x53, 0x49, 0x43, 0x30, 0xa8, 0x41, 0xa7,
  0x1d, 0xad, 0xf7, 0xa8, 0xa4, 0xab, 0xbe, 0xab,
@@ -2072,7 +2075,10 @@ const uint8_t BuiltinKernalROM[KERNAL_ROM_SIZE] = {
 };
 */
 // Character ROM
-const uint8_t BuiltinCharROM[CHAR_ROM_SIZE] __aligned(4) = {
+// Character ROM
+// Resident in SRAM: the VIC reads it for every character cell of every
+// text-mode line, and the CPU reads it too whenever it is banked in.
+const uint8_t BuiltinCharROM[CHAR_ROM_SIZE] __aligned(4) EMU_RAM_DATA = {
  0x3c, 0x66, 0x6e, 0x6e, 0x60, 0x62, 0x3c, 0x00,
  0x18, 0x3c, 0x66, 0x7e, 0x66, 0x66, 0x66, 0x00,
  0x7c, 0x66, 0x66, 0x7c, 0x66, 0x66, 0x7c, 0x00,
