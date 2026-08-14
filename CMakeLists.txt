@@ -167,6 +167,13 @@ option(DEBUG_LOGS_ENABLED "Enable verbose debug logging" OFF)
 # -DUSB_HID_ENABLED=OFF (CDC) or -DUART_ENABLED=ON.
 option(PROFILE "Enable the per-subsystem frame profiler" OFF)
 
+# Processor-level 1541 emulation: run the drive's own 6502 against the
+# GCR image instead of trapping the KERNAL's IEC routines. It is what
+# fastloaders and copy protection talk to, and it costs real frame time,
+# so it is opt-in and wants measuring per board before it goes on by
+# default. Both emulation cores support it; see docs/KNOWN_ISSUES.md.
+option(EMUL_1541_PROC "Emulate the 1541 drive CPU (needed for fastloaders)" OFF)
+
 # Unattended benchmark hooks. The disk browser needs F10 on a physical
 # keyboard, so without these a scripted measurement can only ever profile
 # the BASIC prompt — which is a far lighter workload than a real game.
@@ -246,6 +253,19 @@ function(frank_keep_archive_local)
         endif()
     endforeach()
 endfunction()
+
+# Let a failed allocation return NULL, the way standard malloc does.
+#
+# The SDK defaults PICO_MALLOC_PANIC to 1, which makes check_alloc() call
+# panic() - and panic() on a board whose USB is a HID host is a
+# breakpoint nobody sees: the emulator stops mid-frame with the last
+# picture still on screen. It even defeats new(std::nothrow), because the
+# panic happens inside malloc before nothrow-new can test the result.
+#
+# It must be set at DIRECTORY scope and before pico_sdk_init(), since
+# pico_malloc is a separate target that target_compile_definitions on the
+# firmware does not reach.
+add_compile_definitions(PICO_MALLOC_PANIC=0)
 
 project(${BUILD_NAME} C CXX ASM)
 set(CMAKE_C_STANDARD 11)
@@ -528,6 +548,12 @@ endif()
 if(AUTOSTART_FIRE)
     target_compile_definitions(${BUILD_NAME} PRIVATE AUTOSTART_FIRE=${AUTOSTART_FIRE})
     message(STATUS "Autostart: pulsing fire after frame ${AUTOSTART_FIRE}")
+endif()
+
+if(EMUL_1541_PROC)
+    target_compile_definitions(${BUILD_NAME} PRIVATE EMUL_1541_PROC=1)
+else()
+    target_compile_definitions(${BUILD_NAME} PRIVATE EMUL_1541_PROC=0)
 endif()
 
 if(PROFILE)

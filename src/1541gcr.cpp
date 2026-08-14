@@ -38,6 +38,8 @@
 
 #include "sysdeps.h"
 
+#include <new>			// std::nothrow
+
 #include "1541gcr.h"
 #include "CPU1541.h"
 #include "IEC.h"
@@ -325,7 +327,20 @@ bool GCRDisk::load_image_file()
 		unsigned halftrack = (track - 1) * 2;
 
 		gcr_track_length[halftrack] = GCR_SECTOR_SIZE * num_sectors[track];
-		gcr_data[halftrack] = new uint8_t[gcr_track_length[halftrack]];
+		gcr_data[halftrack] = new(std::nothrow) uint8_t[gcr_track_length[halftrack]];
+
+		/* A whole GCR-encoded disk is about 247 KB - 683 sectors of 370
+		 * bytes - which does not fit in the heap left on an RP2350 build
+		 * whose emulator already lives in SRAM. Plain new[] answers that
+		 * by calling panic(), and panic() on a board whose USB is a HID
+		 * host is a breakpoint nobody sees: the emulator simply stops
+		 * mid-frame with the last picture still on screen, which looks
+		 * exactly like a hang of unknown origin. It cost a halt-and-
+		 * addr2line to find. Fail the mount instead. */
+		if (gcr_data[halftrack] == nullptr) {
+			close_image_file();
+			return false;
+		}
 
 		// Convert track
 		for (unsigned sector = 0; sector < num_sectors[track]; ++sector) {
@@ -376,7 +391,11 @@ bool GCRDisk::load_gcr_file()
 		uint16_t length = len[0] | (len[1] << 8);
 
 		gcr_track_length[halftrack] = length;
-		gcr_data[halftrack] = new uint8_t[length];
+		gcr_data[halftrack] = new(std::nothrow) uint8_t[length];
+		if (gcr_data[halftrack] == nullptr) {
+			close_image_file();
+			return false;
+		}
 		fread(gcr_data[halftrack], length, 1, the_file);
 	}
 

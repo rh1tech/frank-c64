@@ -688,6 +688,13 @@ static void c64_diag_sample(C64 *c64)
         sum = sum * 31u + g_pixels[i];
     }
     run_diag[7] = sum;
+
+    /* Drive state. "Nothing happens" has two very different causes -
+     * processor-level emulation not actually enabled, and enabled but
+     * the drive CPU never leaving idle - and they look identical. */
+    run_diag[8] = (ThePrefs.Emul1541Proc ? 1u : 0u)
+                | (c64->TheCPU1541->Idle ? 2u : 0u);
+    run_diag[9] = c64->TheCPU1541->CycleCounter();
 }
 
 
@@ -828,15 +835,37 @@ bool c64_run_frame(void)
 #endif
 
         // CPU emulation
-        // Frodo's $f2 opcode mechanism handles IEC traps internally
+        // Frodo's $f2 opcode mechanism handles IEC traps internally, which
+        // is what makes ordinary loading work with no drive CPU at all.
         //
-        // NOTE: the 1541 drive CPU is deliberately absent here. Frodo's own
-        // line loop (C64.cpp:807) interleaves TheCPU1541 with TheCPU when
-        // ThePrefs.Emul1541Proc is set; this port never steps it, so disk
-        // access relies entirely on the DOS-level IEC trap path. The
-        // PROF_1541 bucket therefore reads zero until that is addressed.
-        c64->TheCPU->EmulateLine(cycles_left);
-        c64->cycle_counter += CYCLES_PER_LINE;
+        // Processor-level 1541 emulation is the other path: it runs the
+        // drive's own 6502 against the GCR image, which is what fastloaders
+        // and copy protection actually talk to. The two CPUs have to be
+        // interleaved rather than run one after the other - they
+        // communicate through the IEC lines within a line, and running a
+        // whole line of one before the other loses the handshake.
+        if (ThePrefs.Emul1541Proc) {
+            int cycles_1541 = ThePrefs.FloppyCycles;
+            c64->TheCPU1541->CountVIATimers(cycles_1541);
+
+            if (!c64->TheCPU1541->Idle) {
+                while (cycles_left >= 0 || cycles_1541 >= 0) {
+                    if (cycles_left > cycles_1541) {
+                        cycles_left -= c64->TheCPU->EmulateLine(1);
+                    } else {
+                        int used = c64->TheCPU1541->EmulateLine(1);
+                        cycles_1541 -= used;
+                        c64->cycle_counter += used;   // GCR timing needs this
+                    }
+                }
+            } else {
+                c64->TheCPU->EmulateLine(cycles_left);
+                c64->cycle_counter += CYCLES_PER_LINE;
+            }
+        } else {
+            c64->TheCPU->EmulateLine(cycles_left);
+            c64->cycle_counter += CYCLES_PER_LINE;
+        }
         PROF_TICK(PROF_CPU);
 
         line_count++;
@@ -936,9 +965,26 @@ void c64_mount_disk(const uint8_t *data, uint32_t size, const char *filename)
 
     MII_DEBUG_PRINTF("c64_mount_disk: %s\n", filename);
 
-    // Use Frodo's built-in DOS-level IEC emulation
-    // false = DOS-level emulation (not processor-level 1541)
+    /*
+     * DOS-level IEC emulation by default; processor-level 1541 only if
+     * the build asks for it.
+     *
+     * DOS-level is a trap on the KERNAL's IEC routines, so it loads
+     * ordinary files quickly and needs no drive CPU at all. What it
+     * cannot do is talk to a fastloader or copy protection, because
+     * those bypass the routines being trapped and speak to the drive's
+     * own 6502 directly.
+     *
+     * Processor-level runs that 6502 against the GCR image, and costs
+     * real frame time to do it - which is why it is a build option
+     * rather than the default, and why it is worth measuring on the
+     * board before turning it on generally.
+     */
+#if EMUL_1541_PROC
+    TheC64->MountDrive8(true, filename);
+#else
     TheC64->MountDrive8(false, filename);
+#endif
 
     MII_DEBUG_PRINTF("c64_mount_disk: mounted via Frodo IEC (Emul1541Proc=%d)\n",
            ThePrefs.Emul1541Proc);

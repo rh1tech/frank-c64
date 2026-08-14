@@ -294,20 +294,79 @@ gives torn reads:
 a repeating PC is a loop, a frozen one is a jam, and a checksum that
 never changes separates *drawing black* from *not drawing*.
 
-## 4. Processor-level 1541 emulation is never stepped
+## 4. Processor-level 1541 emulation does not work on this port
 
-`c64_run_frame()` omits the `Emul1541Proc` branch that Frodo's own line
-loop has at `src/C64.cpp:807`, so `TheCPU1541` never runs even though
-`ThePrefs.Emul1541Proc` defaults to true. Disk access relies entirely on
-the DOS-level IEC trap, and the profiler's 1541 bucket reads zero.
+**Status: the line loop is fixed; the feature is still blocked, and now
+fails cleanly instead of freezing the board.**
 
-**It will not fit in accurate mode, and that is now measured rather than
-argued.** Frodo SC uses 19.5-19.8 ms of a 20 ms frame at 504 MHz
-(docs/PERFORMANCE.md), so there is 1-2% spare. Stepping a second 6502
-every cycle — which is what `emulate_1541_cycle()` does — needs far more
-than that. The SC path calls it only when `ThePrefs.Emul1541Proc` is set,
-so the code is in place and the budget is not.
+Three separate things were wrong, found in this order.
 
-In Frodo Lite there is room: emulation work is 2.5 ms of 20 ms. If
-processor-level drive emulation is wanted, Lite is where it goes, and it
-should be measured before being enabled by default.
+### The Lite loop never stepped the drive CPU - FIXED
+
+`src/rp2350/C64_rp2350.cpp`'s line-based loop ran only the 6510.
+Upstream `src/C64.cpp:791` interleaves `TheCPU1541` with `TheCPU`
+instruction by instruction when `ThePrefs.Emul1541Proc` is set - they
+signal each other over the IEC lines *within* a raster line, so running
+a whole line of one before the other loses the handshake. That
+interleave is now mirrored in, and it is a no-op when the feature is
+off. The SC loop already had it.
+
+### Nothing ever enabled it - FIXED
+
+`c64_mount_disk()` called `MountDrive8(false, ...)` unconditionally, so
+`Emul1541Proc` was false everywhere and even the SC call site was dead
+code. Now behind `-DEMUL_1541_PROC=ON` (default off).
+
+### It runs out of memory, and used to do so invisibly - HALF FIXED
+
+`GCRDisk::load_image_file()` GCR-encodes the whole disk up front:
+`GCR_SECTOR_SIZE` is 370 bytes and a 35-track D64 holds 683 sectors, so
+it wants **about 247 KB** of heap in 35 allocations. A default RP2350
+build uses 347 KB of the 512 KB for code and data, leaving ~165 KB. It
+cannot fit.
+
+What made that expensive to diagnose is that it did not report anything.
+The Pico SDK defaults `PICO_MALLOC_PANIC` to 1, so a failed allocation
+calls `panic()`, and `panic()` on a board whose USB is a HID host is a
+`__breakpoint()` nobody sees: the emulator stopped mid-frame with the
+last picture still on screen and the frame counter frozen at 144. It
+took a halt and `addr2line` to find, and it defeated `new(std::nothrow)`
+too - the panic happens inside malloc, before nothrow-new can test the
+result.
+
+Now: `add_compile_definitions(PICO_MALLOC_PANIC=0)` at directory scope
+(it must be before `pico_sdk_init()`, since `pico_malloc` is a separate
+target), and the two GCR allocation sites use `new(std::nothrow)`,
+unwind with `close_image_file()` and return false. The machine survives
+and the C64 reports `?DEVICE NOT PRESENT ERROR` - which is wrong, but it
+is *diagnosable* and the board keeps running.
+
+**This matters well beyond the 1541.** Any allocation failure anywhere
+in this firmware was previously an invisible lockup.
+
+### And there is still something else
+
+Rebuilt with `SRAM_HOT_PATH=OFF` to free the heap - 257 KB used, so
+about 255 KB available, enough for the GCR data - the drive still does
+not answer: `?DEVICE NOT PRESENT`, with `Emul1541Proc` true and the
+drive CPU flagged `Idle`. So processor-level emulation has more missing
+than the interleave, and has evidently never worked on this port.
+
+### Decision
+
+Ship Lite and SC as **DOS-trap-only**, which is what they have always
+effectively been. The IEC trap path loads ordinary files quickly and
+needs no drive CPU; what it cannot do is talk to a fastloader or copy
+protection, because those bypass the KERNAL routines being trapped.
+
+The interleave stays in - it is correct, matches upstream, and costs
+nothing while `Emul1541Proc` is false. `EMUL_1541_PROC` stays as the way
+to work on this without a source edit.
+
+Finishing it needs the GCR buffers out of the main heap. Two routes:
+encode on demand per halftrack (~7 KB instead of 247 KB, but writes need
+a write-back path), or put them in PSRAM - the board has it, though
+`psram_malloc` is a bump allocator with no `free`, and
+`close_image_file()` does `delete[]` per halftrack, so that needs its
+own arena. Then find whatever else is stopping the drive from answering.
+
