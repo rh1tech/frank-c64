@@ -112,6 +112,23 @@ public:
 
     void Reset() override;
     void EmulateLine() override;
+
+    /*
+     * Advance the renderer by `cycles` SID clocks.
+     *
+     * EmulateLine() is a whole raster line - 63 SID clocks - which is as
+     * finely as Frodo can place a register write when it emulates a line
+     * at a time. Under Frodo SC the master timestamps every $D400 write
+     * with the exact cycle it happened at, and on C2 those timestamps
+     * cross the link; replaying them at line granularity would quantise
+     * them straight back and throw the accuracy away.
+     *
+     * This matters most for $D418 volume-register digis, which are the
+     * case where the single-chip renderer is most audibly wrong: a
+     * player writing faster than once per line is aliased to the line
+     * rate. Not used by the line-based path, which keeps EmulateLine().
+     */
+    void EmulateCycles(uint32_t cycles) override;
     void WriteRegister(uint16_t adr, uint8_t byte) override;
     void NewPrefs(const Prefs *prefs) override;
     void Pause() override;
@@ -149,6 +166,7 @@ private:
 
     // Fractional sample counting (16.16 fixed point)
     uint32_t samples_per_line_frac;  // Samples per line in 16.16 fixed point
+    uint32_t samples_per_cycle_frac; // Samples per SID clock, 16.16
     uint32_t sample_accum;           // Fractional sample accumulator
 
     bool is6581;
@@ -425,6 +443,9 @@ DigitalRenderer::DigitalRenderer(MOS6581 *sid) : the_sid(sid)
     // Calculate cycles per sample (16.16 fixed point)
     sid_cycles_frac = (uint32_t)((float)SID_FREQ / SAMPLE_FREQ * 65536.0f);
 
+    // Samples per SID clock (16.16 fixed point), for EmulateCycles()
+    samples_per_cycle_frac = (uint32_t)((float)SAMPLE_FREQ / (float)SID_FREQ * 65536.0f);
+
     // Samples per raster line (16.16 fixed point for accurate timing)
     // PAL: 44100 / (50 * 312) = 2.827 samples/line
     // NTSC: 44100 / (60 * 263) = 2.795 samples/line
@@ -499,6 +520,27 @@ void DigitalRenderer::EmulateLine()
         calc_samples(samples_to_generate);
     }
 }
+
+void DigitalRenderer::EmulateCycles(uint32_t cycles)
+{
+    if (cycles == 0) {
+        return;
+    }
+
+    /* The per-line register shadow is deliberately not touched here.
+     * sample_mode_vol/sample_res_filt exist to approximate where a write
+     * landed within a line; a caller using this entry point already
+     * knows exactly where it landed and applies it directly, so
+     * recording an approximation as well would fight it. */
+    sample_accum += samples_per_cycle_frac * cycles;
+    unsigned samples_to_generate = sample_accum >> 16;
+    sample_accum &= 0xFFFF;
+
+    if (samples_to_generate > 0) {
+        calc_samples(samples_to_generate);
+    }
+}
+
 
 void DigitalRenderer::WriteRegister(uint16_t adr, uint8_t byte)
 {

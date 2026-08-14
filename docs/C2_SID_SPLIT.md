@@ -16,7 +16,8 @@ compiles to exactly what it does today.
 | Master-side event capture and the per-frame exchange | **working** |
 | Slave-side renderer | **working** |
 | Audio verified by capture against a local-sound control | **done** |
-| Cycle-exact SID | not started |
+| Cycle-exact *replay* of register writes | **done** |
+| Cycle-exact *oscillators* (reSID-class) | not started |
 
 ### Measured on hardware
 
@@ -126,6 +127,40 @@ and `res_filt` once per raster line into `sample_mode_vol[]` /
 than a line. A cycle-stamped event list can. `$D418` digi playback that
 writes faster than once per line is currently aliased to line
 granularity; replayed from timestamps it is not.
+
+## Two different things called "cycle-exact"
+
+Worth separating, because only one of them is done.
+
+**Replay timing — done.** The master stamps every `$D400` write with the
+cycle it happened at, and under `ACCURATE=ON` that stamp is a true
+per-cycle value rather than a line number. The slave advances the
+renderer to each event's exact cycle before applying it
+(`MOS6581::EmulateCycles`), so a write lands where it was made.
+
+This is what the timestamps were always for. Replaying them a line at a
+time — which is what the slave did first — quantises them straight back
+to 63-cycle granularity and throws the accuracy away. `$D418` digi
+players write faster than that, and they are precisely the case the
+line-based renderer gets wrong.
+
+Measured cost: slave render time went from ~483 µs to ~574 µs per frame,
+against a 20 ms budget. Audio compared across all three configurations
+(Lite+local, Lite+offload, SC+cycle-exact) stays within about 1 dB in
+every band, so nothing regressed.
+
+**Oscillator timing — not done.** `DigitalRenderer` still advances its
+phase accumulators once per *output sample* at 44.1 kHz
+(`voice.add = freq / SAMPLE_FREQ * SID_FREQ`), not once per SID clock at
+985 kHz. Hard sync, ring modulation and the noise LFSR are all
+approximated at the output rate, and the filter is a simplified
+single-pole rather than the SID's two-pole.
+
+That is the remaining work, and it is a real DSP task rather than a
+plumbing one: correctness is hard to judge without a reference to
+compare against, and "sounds different" is not the same as "sounds
+right". The slave has the budget for it — 574 µs used of ~20 ms — so
+this is bounded by care, not by cycles.
 
 ## Sync model
 

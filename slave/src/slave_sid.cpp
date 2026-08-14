@@ -123,36 +123,57 @@ uint32_t slave_sid_render(const link_event_t *events, uint32_t count,
     sink_len = 0;
 
     uint32_t ev = 0;
-    uint32_t line = 0;
 
-    /* Walk the frame line by line, applying each line's writes before
-     * generating that line's samples. The safety bound is generous
-     * rather than exact: when the master is running below 50 fps it
-     * legitimately asks for more than one frame's worth of audio, and
-     * refusing would serve silence — which is the failure frank-snes hit
-     * on anything slower than full speed. */
-    const uint32_t max_lines = total_rasters * 4u;
+    /*
+     * Replay at the cycle each write actually happened, not at the line
+     * it fell in.
+     *
+     * Advancing the renderer to an event's timestamp before applying it
+     * is the entire point of carrying the timestamp: under Frodo SC the
+     * master stamps every $D400 write with its exact cycle, and stepping
+     * a whole raster line at a time would quantise that straight back to
+     * 63-cycle granularity. $D418 digi players write faster than that,
+     * and they are exactly the case the line-based renderer gets wrong.
+     *
+     * Events arrive in timestamp order because the master appends them
+     * in emulation order, but a non-monotonic one would otherwise make
+     * `advance` underflow, so it is clamped rather than trusted.
+     */
+    uint32_t now = 0;
 
-    while (sink_len < want && line < max_lines) {
-        uint32_t line_end = (line + 1u) * cycles_per_line;
+    while (ev < count && sink_len < want) {
+        const link_event_t *e = &events[ev++];
 
-        while (ev < count && events[ev].cycles < line_end) {
-            const link_event_t *e = &events[ev++];
-            switch (e->type) {
-            case LINK_EV_SID_WRITE:
-                the_sid->WriteRegister(e->addr, e->val);
-                break;
-            case LINK_EV_SID_RESET:
-                the_sid->Reset();
-                break;
-            case LINK_EV_RUN_UNTIL:
-            default:
-                break;
-            }
+        if (e->cycles > now) {
+            the_sid->EmulateCycles(e->cycles - now);
+            now = e->cycles;
         }
 
-        the_sid->EmulateLine();
-        ++line;
+        switch (e->type) {
+        case LINK_EV_SID_WRITE:
+            the_sid->WriteRegister(e->addr, e->val);
+            break;
+        case LINK_EV_SID_RESET:
+            the_sid->Reset();
+            break;
+        case LINK_EV_RUN_UNTIL:
+        default:
+            break;
+        }
+    }
+
+    /*
+     * Then run on until the master's request is filled.
+     *
+     * Not "until the end of the frame": when the emulator runs below
+     * 50 fps a frame legitimately owes more than one frame of audio, and
+     * serving the difference with silence is the failure frank-snes hit
+     * on anything slower than full speed. The chunk is a whole line so
+     * the loop cannot spin without producing samples.
+     */
+    uint32_t guard = total_rasters * 4u;
+    while (sink_len < want && guard--) {
+        the_sid->EmulateCycles(cycles_per_line);
     }
 
     /* Any events past the last line rendered still have to be applied,

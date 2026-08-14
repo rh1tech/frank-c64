@@ -35,6 +35,9 @@ public:
 	~MOS6581();
 
 	void Reset();
+	// Advance the renderer by an exact number of SID clocks, for callers
+	// replaying cycle-stamped register writes.
+	void EmulateCycles(uint32_t cycles);
 	uint8_t ReadRegister(uint16_t adr);
 	void WriteRegister(uint16_t adr, uint8_t byte);
 	void NewPrefs(const Prefs * prefs);
@@ -97,6 +100,13 @@ public:
 	virtual ~SIDRenderer() {}
 	virtual void Reset() = 0;
 	virtual void EmulateLine() = 0;
+
+	// Advance by an exact number of SID clocks. Optional: the default
+	// does nothing, which is right for a renderer that does not generate
+	// samples itself (the C2 link renderer just records writes). Only
+	// callers that have true per-cycle timestamps should use it - see
+	// DigitalRenderer::EmulateCycles.
+	virtual void EmulateCycles(uint32_t cycles) { (void)cycles; }
 	virtual void WriteRegister(uint16_t adr, uint8_t byte) = 0;
 	virtual void NewPrefs(const Prefs * prefs) = 0;
 	virtual void Pause() = 0;
@@ -216,6 +226,14 @@ inline void MOS6581::EmulateLine()
 
 	if (the_renderer != nullptr) {
 		the_renderer->EmulateLine();
+	}
+}
+
+
+inline void MOS6581::EmulateCycles(uint32_t cycles)
+{
+	if (the_renderer != nullptr) {
+		the_renderer->EmulateCycles(cycles);
 	}
 }
 
