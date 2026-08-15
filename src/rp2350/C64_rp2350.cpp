@@ -78,6 +78,92 @@ static uint8_t g_Color[COLOR_RAM_SIZE] __aligned(4);
  *  C64 Constructor (simplified for RP2350)
  */
 
+#if EMUL_1541_PROC
+
+/*
+ *  ROM set for processor-level 1541 emulation.
+ *
+ *  The port normally ships c64_fast_reset_rom, which is a KERNAL with
+ *  Frodo's eight $f2 IEC traps already applied, and c64_1541_rom, which
+ *  is a drive ROM with three of Frodo's five drive patches applied.
+ *  That combination makes DOS-level emulation work with no drive CPU at
+ *  all - and makes processor-level emulation *impossible*, silently:
+ *
+ *   - Every KERNAL IEC routine is a trap, so the C64 never puts a single
+ *     bit on the serial bus. It calls IEC::Out() instead, and with
+ *     Emul1541Proc set IEC has deliberately destroyed its drive objects,
+ *     so the call returns ST_TIMEOUT and the C64 says ?DEVICE NOT
+ *     PRESENT - while a perfectly good emulated 1541 sits there with the
+ *     disk mounted, waiting for an ATN that is never asserted.
+ *   - The drive ROM is missing the write-sector and format-track
+ *     patches, which Frodo implements as traps rather than in GCR.
+ *
+ *  Neither is visible from outside: the failure is a stock C64 error
+ *  message, of the kind you would get from an unplugged drive.
+ *
+ *  So for these builds the ROMs are rebuilt from the *unpatched*
+ *  built-ins: KERNAL with only the fast-reset patch, drive ROM with all
+ *  five drive patches and none of the IEC ones. Costs 24 KB of SRAM,
+ *  and only in a build that asked for this.
+ */
+alignas(4) static uint8_t patched_kernal[KERNAL_ROM_SIZE];
+alignas(4) static uint8_t patched_drive_rom[DRIVE_ROM_SIZE];
+
+static void apply_patch(uint8_t *rom, const uint8_t *builtin, uint16_t offset,
+                        unsigned size, const uint8_t *patch)
+{
+    // Only if the original bytes are there - a mismatch means this is
+    // not the ROM the offsets were measured against, and patching it
+    // anyway would corrupt whatever is really at that address.
+    if (memcmp(rom + offset, builtin + offset, size) == 0) {
+        memcpy(rom + offset, patch, size);
+    }
+}
+
+static void build_1541_roms()
+{
+    memcpy(patched_kernal, BuiltinKernalROM, KERNAL_ROM_SIZE);
+    memcpy(patched_drive_rom, BuiltinDriveROM, DRIVE_ROM_SIZE);
+
+    // Fast reset: skip the memory test. Kept because the port advertises
+    // it, and it is independent of which IEC path is in use.
+    static const uint8_t fast_reset[]         = { 0xa0, 0x00 };
+    static const uint8_t fast_reset_drive_1[] = { 0xfb, 0x4c, 0xc9, 0xea };
+    static const uint8_t fast_reset_drive_2[] = { 0x4c, 0xea, 0xea };
+    static const uint8_t fast_reset_drive_3[] = { 0x4c, 0x22, 0xeb };
+    static const uint8_t fast_reset_drive_4[] = { 0xea, 0xea, 0xa9, 0x00 };
+
+    apply_patch(patched_kernal, BuiltinKernalROM, 0x1d84, sizeof fast_reset, fast_reset);
+    apply_patch(patched_drive_rom, BuiltinDriveROM, 0x2ab1, sizeof fast_reset_drive_1, fast_reset_drive_1);
+    apply_patch(patched_drive_rom, BuiltinDriveROM, 0x2ad1, sizeof fast_reset_drive_2, fast_reset_drive_2);
+    apply_patch(patched_drive_rom, BuiltinDriveROM, 0x2b00, sizeof fast_reset_drive_3, fast_reset_drive_3);
+    apply_patch(patched_drive_rom, BuiltinDriveROM, 0x2af2, sizeof fast_reset_drive_4, fast_reset_drive_4);
+
+    // Drive traps. Frodo needs all of these whichever IEC path is used:
+    // the checksum skips, the DOS idle loop that lets the drive CPU be
+    // skipped when it has nothing to do, and write/format which are not
+    // implemented in GCR.
+    static const uint8_t drive_no_checksum[] = { 0xea, 0xea };
+    static const uint8_t drive_idle_loop[]   = { 0xf2, 0x00 };
+    static const uint8_t drive_write_sector[]= { 0x20, 0xf2, 0xf5, 0xf2, 0x01 };
+    static const uint8_t drive_format_track[]= { 0xf2, 0x02 };
+
+    apply_patch(patched_drive_rom, BuiltinDriveROM, 0x2ae4, sizeof drive_no_checksum, drive_no_checksum);
+    apply_patch(patched_drive_rom, BuiltinDriveROM, 0x2ae8, sizeof drive_no_checksum, drive_no_checksum);
+    apply_patch(patched_drive_rom, BuiltinDriveROM, 0x2c9b, sizeof drive_idle_loop, drive_idle_loop);
+    apply_patch(patched_drive_rom, BuiltinDriveROM, 0x3594, sizeof drive_write_sector, drive_write_sector);
+    apply_patch(patched_drive_rom, BuiltinDriveROM, 0x3b0c, sizeof drive_format_track, drive_format_track);
+
+    // Deliberately NOT applied: the eight $f2 IEC patches at $0d23,
+    // $0d36, $0d40, $0dbe, $0dcc, $0def, $0e03, $0e13. Leaving the
+    // KERNAL alone there is the whole point - it makes the C64 drive the
+    // serial bus for real, which is what the emulated drive is listening
+    // for.
+}
+
+#endif  // EMUL_1541_PROC
+
+
 C64::C64() : quit_requested(false), prefs_editor_requested(false), load_snapshot_requested(false)
 {
     MII_DEBUG_PRINTF("C64: Allocating memory...\n");
@@ -85,9 +171,15 @@ C64::C64() : quit_requested(false), prefs_editor_requested(false), load_snapshot
     RAM = g_RAM;
     RAM1541 = g_RAM1541;
     Basic = BuiltinBasicROM;
-    Kernal = c64_fast_reset_rom;
     Char = BuiltinCharROM;
+#if EMUL_1541_PROC
+    build_1541_roms();
+    Kernal = patched_kernal;
+    ROM1541 = patched_drive_rom;
+#else
+    Kernal = c64_fast_reset_rom;
     ROM1541 = c64_1541_rom;
+#endif
     // Color RAM in regular SRAM for fast VIC access
     Color = g_Color;
 

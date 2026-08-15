@@ -294,79 +294,107 @@ gives torn reads:
 a repeating PC is a loop, a frozen one is a jam, and a checksum that
 never changes separates *drawing black* from *not drawing*.
 
-## 4. Processor-level 1541 emulation does not work on this port
+## 4. Processor-level 1541 emulation - NOW WORKS
 
-**Status: the line loop is fixed; the feature is still blocked, and now
-fails cleanly instead of freezing the board.**
+**Status: works, verified on hardware, still off by default.**
 
-Three separate things were wrong, found in this order.
+Four separate things were wrong, and each one hid the next.
 
-### The Lite loop never stepped the drive CPU - FIXED
+### 1. The Lite loop never stepped the drive CPU
 
 `src/rp2350/C64_rp2350.cpp`'s line-based loop ran only the 6510.
 Upstream `src/C64.cpp:791` interleaves `TheCPU1541` with `TheCPU`
-instruction by instruction when `ThePrefs.Emul1541Proc` is set - they
-signal each other over the IEC lines *within* a raster line, so running
-a whole line of one before the other loses the handshake. That
-interleave is now mirrored in, and it is a no-op when the feature is
-off. The SC loop already had it.
+instruction by instruction - they signal each other over the IEC lines
+*within* a raster line, so running a whole line of one before the other
+loses the handshake. Mirrored in; a no-op when the feature is off.
 
-### Nothing ever enabled it - FIXED
+### 2. Nothing ever enabled it
 
 `c64_mount_disk()` called `MountDrive8(false, ...)` unconditionally, so
 `Emul1541Proc` was false everywhere and even the SC call site was dead
-code. Now behind `-DEMUL_1541_PROC=ON` (default off).
+code. Now `-DEMUL_1541_PROC=ON`.
 
-### It runs out of memory, and used to do so invisibly - HALF FIXED
+### 3. The GCR encoding did not fit, and failed invisibly
 
-`GCRDisk::load_image_file()` GCR-encodes the whole disk up front:
-`GCR_SECTOR_SIZE` is 370 bytes and a 35-track D64 holds 683 sectors, so
-it wants **about 247 KB** of heap in 35 allocations. A default RP2350
-build uses 347 KB of the 512 KB for code and data, leaving ~165 KB. It
-cannot fit.
+`GCRDisk::load_image_file()` encodes the whole disk up front - 370 bytes
+per sector, 683 sectors, **252,710 bytes** - and a default build leaves
+about 165 KB of heap.
 
-What made that expensive to diagnose is that it did not report anything.
-The Pico SDK defaults `PICO_MALLOC_PANIC` to 1, so a failed allocation
-calls `panic()`, and `panic()` on a board whose USB is a HID host is a
-`__breakpoint()` nobody sees: the emulator stopped mid-frame with the
-last picture still on screen and the frame counter frozen at 144. It
-took a halt and `addr2line` to find, and it defeated `new(std::nothrow)`
-too - the panic happens inside malloc, before nothrow-new can test the
-result.
+The failure reported nothing. `PICO_MALLOC_PANIC` defaults to 1, so a
+failed allocation calls `panic()`, and `panic()` on a board whose USB is
+a HID host is a `__breakpoint()` nobody sees: the emulator stopped
+mid-frame with the last picture still on screen and the frame counter
+frozen at 144. A halt and `addr2line` found it. It defeats
+`new(std::nothrow)` too, since the panic happens inside malloc.
 
-Now: `add_compile_definitions(PICO_MALLOC_PANIC=0)` at directory scope
-(it must be before `pico_sdk_init()`, since `pico_malloc` is a separate
-target), and the two GCR allocation sites use `new(std::nothrow)`,
-unwind with `close_image_file()` and return false. The machine survives
-and the C64 reports `?DEVICE NOT PRESENT ERROR` - which is wrong, but it
-is *diagnosable* and the board keeps running.
+Fixed twice over. `PICO_MALLOC_PANIC=0` at directory scope means malloc
+returns NULL like standard C - **this matters well beyond the 1541, as
+any allocation failure anywhere was previously an invisible lockup**.
+And the GCR data now comes from a **768 KB PSRAM arena**
+(`src/gcr_alloc.h`, `src/rp2350/gcr_alloc.cpp`) instead of the heap.
 
-**This matters well beyond the 1541.** Any allocation failure anywhere
-in this firmware was previously an invisible lockup.
+An arena is the right shape here and a general allocator is not: every
+track is allocated together and freed together, so a bump pointer with a
+single reset does the whole job. It is claimed on first mount rather
+than at boot, because `psram_malloc` never gives memory back and the
+overwhelming majority of builds never mount a GCR image. It is probed
+with a write/read-back before being trusted, because an absent or
+uninitialised PSRAM still returns an address and still accepts writes -
+it just does not remember them, and a disk silently decoded from
+whatever the bus floated to would be far worse than a failed mount.
 
-### And there is still something else
+### 4. The shipped KERNAL made the drive unreachable by construction
 
-Rebuilt with `SRAM_HOT_PATH=OFF` to free the heap - 257 KB used, so
-about 255 KB available, enough for the GCR data - the drive still does
-not answer: `?DEVICE NOT PRESENT`, with `Emul1541Proc` true and the
-drive CPU flagged `Idle`. So processor-level emulation has more missing
-than the interleave, and has evidently never worked on this port.
+This was the one that mattered, and it survived all of the above.
 
-### Decision
+The port ships `c64_fast_reset_rom`: a KERNAL with Frodo's **eight `$f2`
+IEC traps already applied**. Every IEC routine is a trap, so the C64
+never puts a single bit on the serial bus - it calls `IEC::Out()`, and
+with `Emul1541Proc` set `IEC` has deliberately destroyed its drive
+objects, so the call returns `ST_TIMEOUT` and the C64 prints `?DEVICE
+NOT PRESENT` while a perfectly good emulated 1541 sits there with the
+disk mounted, waiting for an ATN that is never asserted. The shipped
+`c64_1541_rom` was also missing the write-sector and format-track
+patches, which Frodo implements as traps rather than in GCR.
 
-Ship Lite and SC as **DOS-trap-only**, which is what they have always
-effectively been. The IEC trap path loads ordinary files quickly and
-needs no drive CPU; what it cannot do is talk to a fastloader or copy
-protection, because those bypass the KERNAL routines being trapped.
+The unpatched ROMs were present in `ROM_data.cpp` but **commented out**
+to save flash. They are now behind `#if EMUL_1541_PROC`, and
+`build_1541_roms()` in `C64_rp2350.cpp` rebuilds the set: KERNAL with
+only the fast-reset patch and *none* of the IEC ones, drive ROM with all
+five drive patches. 24 KB of SRAM, only in builds that asked.
 
-The interleave stays in - it is correct, matches upstream, and costs
-nothing while `Emul1541Proc` is false. `EMUL_1541_PROC` stays as the way
-to work on this without a source edit.
+### Verified on hardware
 
-Finishing it needs the GCR buffers out of the main heap. Two routes:
-encode on demand per halftrack (~7 KB instead of 247 KB, but writes need
-a write-back path), or put them in PSRAM - the board has it, though
-`psram_malloc` is a bump allocator with no `free`, and
-`close_image_file()` does `delete[]` per halftrack, so that needs its
-own arena. Then find whatever else is stopping the drive from answering.
+C2 master at 504 MHz, `SRAM_HOT_PATH=ON`, `-DEMUL_1541_PROC=ON`,
+`/c64/TURRI2D0.D64`:
+
+| | |
+|---|---|
+| image parsed | 35 tracks, 252,710 bytes GCR |
+| halftracks allocated | 35 of 35, from the PSRAM arena, 0 refusals |
+| arena high-water | 252,768 of 786,432 bytes |
+| drive CPU | not idle - running |
+| C64 PC during load | `$EE79`, inside the KERNAL's real serial routines |
+| screen | `SEARCHING FOR *` -> `LOADING` -> `READY.`, drive LED lit then off |
+| frame rate while loading | **50.4 fps** |
+
+The SRAM hot path stays resident throughout - RAM 69%, with the whole
+GCR disk in PSRAM. That coexistence is the point of the arena; an
+earlier attempt only fit by building `SRAM_HOT_PATH=OFF`.
+
+### Still to check
+
+- **A title that actually uses a fastloader or copy protection.** That
+  is the reason the feature exists, and it has not been exercised - a
+  plain `LOAD"*",8,1` proves the bus works, not that the hard cases do.
+- **Writing.** The write-sector and format-track traps are patched in
+  but nothing has written to a disk.
+- **`.g64` images.** The arena is sized for them; none has been mounted.
+
+### Why it stays off by default
+
+Loading runs at real 1541 speed, which is slow - that is the point, but
+it is a poor default for browsing disks. It also costs 24 KB of SRAM and
+a 768 KB PSRAM claim. DOS-level trapping remains the right default; this
+is for the titles that need it.
 

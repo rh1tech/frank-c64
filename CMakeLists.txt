@@ -408,6 +408,7 @@ add_executable(${BUILD_NAME}
     src/rp2350/main_rp2350.c
     src/rp2350/Display_rp2350.cpp
     src/rp2350/C64_rp2350.cpp
+    src/rp2350/gcr_alloc.cpp
     src/rp2350/Prefs_rp2350.cpp
     src/rp2350/ROM_data.cpp
     src/rp2350/sid_i2s.cpp

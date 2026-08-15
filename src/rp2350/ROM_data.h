@@ -23,6 +23,13 @@
 extern const uint8_t BuiltinBasicROM[BASIC_ROM_SIZE];
 extern const uint8_t BuiltinCharROM[CHAR_ROM_SIZE];
 
+// Unpatched KERNAL and 1541 ROMs. The port normally runs the pre-patched
+// c64_fast_reset_rom / c64_1541_rom below, but processor-level 1541
+// emulation needs a KERNAL *without* Frodo's IEC traps, so it rebuilds
+// its ROM set from these. See build_1541_roms() in C64_rp2350.cpp.
+extern const uint8_t BuiltinKernalROM[KERNAL_ROM_SIZE];
+extern const uint8_t BuiltinDriveROM[DRIVE_ROM_SIZE];
+
 #include "c64_1541.rom.h"
 #include "c64_fast_reset.rom.h"
 

@@ -38,13 +38,35 @@
 
 #include "sysdeps.h"
 
-#include <new>			// std::nothrow
+#include "gcr_alloc.h"
 
 #include "1541gcr.h"
 #include "CPU1541.h"
 #include "IEC.h"
 #include "Prefs.h"
 
+
+/*
+ *  Mount-path diagnostics, readable with one `mdw` over SWD.
+ *
+ *  Processor-level 1541 emulation failing looks the same from outside
+ *  whatever the cause - the C64 just says ?DEVICE NOT PRESENT. These
+ *  separate "the file was never opened" from "the image was rejected"
+ *  from "the GCR encoding ran out of memory", which want completely
+ *  different fixes.
+ *
+ *   [0] open_image_file() entered
+ *   [1] IsMountableFile result: 0 rejected, else 1 + type
+ *   [2] fopen: 1 rw, 2 ro, 0 failed
+ *   [3] file size in bytes
+ *   [4] tracks recognised (0 = size not a known image length)
+ *   [5] halftracks successfully allocated
+ *   [6] bytes allocated for GCR data
+ *   [7] outcome: 1 loaded, 2 out of memory, 3 rejected before loading
+ */
+extern "C" {
+uint32_t gcr_diag[8];
+}
 
 // Size of standard GCR sector encoded from D64 image
 constexpr unsigned GCR_SECTOR_SIZE = 5 + 10 + 9 + 5 + 325 + 16;	// SYNC + Header + Gap + SYNC + Data + Gap
@@ -183,12 +205,20 @@ void GCRDisk::open_image_file(const std::string & filepath)
 	// WP sensor open
 	write_protected = false;
 
+	memset(gcr_diag, 0, sizeof(gcr_diag));
+	gcr_diag[0] = 1;
+
 	// Check file type
 	int type;
-	if (!IsMountableFile(filepath, type))
+	if (!IsMountableFile(filepath, type)) {
+		gcr_diag[7] = 3;
 		return;
-	if (type != FILE_DISK_IMAGE && type != FILE_GCR_IMAGE)
+	}
+	gcr_diag[1] = 1 + (uint32_t)type;
+	if (type != FILE_DISK_IMAGE && type != FILE_GCR_IMAGE) {
+		gcr_diag[7] = 3;
 		return;
+	}
 
 	// Try opening the file for reading/writing first, then for reading only
 	bool read_only = false;
@@ -198,8 +228,11 @@ void GCRDisk::open_image_file(const std::string & filepath)
 		the_file = fopen(filepath.c_str(), "rb");
 	}
 
-	if (the_file == nullptr)
+	if (the_file == nullptr) {
+		gcr_diag[7] = 3;
 		return;
+	}
+	gcr_diag[2] = read_only ? 2 : 1;
 
 	// Load image file
 	bool ok = false;
@@ -213,7 +246,10 @@ void GCRDisk::open_image_file(const std::string & filepath)
 	if (ok) {
 		// Set write protect status
 		write_protected = read_only;
-	} else {
+	} else if (the_file != nullptr) {
+		// The loaders unwind with close_image_file() when they run out of
+		// memory, which already closed and nulled this. fclose(nullptr) is
+		// undefined, and on newlib it dereferences.
 		fclose(the_file);
 		the_file = nullptr;
 	}
@@ -228,10 +264,11 @@ void GCRDisk::close_image_file()
 {
 	// Deallocate GCR data
 	for (unsigned i = 0; i < MAX_NUM_HALFTRACKS; ++i) {
-		delete[] gcr_data[i];
+		gcr_release(gcr_data[i]);
 		gcr_data[i] = nullptr;
 		gcr_track_length[i] = 0;
 	}
+	gcr_release_all();
 
 	// Close file
 	if (the_file != nullptr) {
@@ -256,6 +293,8 @@ bool GCRDisk::load_image_file()
 	fseek(the_file, 0, SEEK_END);
 	long size = ftell(the_file);
 	fseek(the_file, 0, SEEK_SET);
+
+	gcr_diag[3] = (uint32_t)size;
 
 	if (size == NUM_SECTORS_35 * 256) {
 
@@ -300,7 +339,10 @@ bool GCRDisk::load_image_file()
 		}
 	}
 
+	gcr_diag[4] = num_tracks;
+
 	if (num_tracks == 0) {
+		gcr_diag[7] = 3;
 		return false;
 	}
 
@@ -327,7 +369,7 @@ bool GCRDisk::load_image_file()
 		unsigned halftrack = (track - 1) * 2;
 
 		gcr_track_length[halftrack] = GCR_SECTOR_SIZE * num_sectors[track];
-		gcr_data[halftrack] = new(std::nothrow) uint8_t[gcr_track_length[halftrack]];
+		gcr_data[halftrack] = gcr_alloc(gcr_track_length[halftrack]);
 
 		/* A whole GCR-encoded disk is about 247 KB - 683 sectors of 370
 		 * bytes - which does not fit in the heap left on an RP2350 build
@@ -338,9 +380,12 @@ bool GCRDisk::load_image_file()
 		 * exactly like a hang of unknown origin. It cost a halt-and-
 		 * addr2line to find. Fail the mount instead. */
 		if (gcr_data[halftrack] == nullptr) {
+			gcr_diag[7] = 2;
 			close_image_file();
 			return false;
 		}
+		gcr_diag[5] += 1;
+		gcr_diag[6] += gcr_track_length[halftrack];
 
 		// Convert track
 		for (unsigned sector = 0; sector < num_sectors[track]; ++sector) {
@@ -348,6 +393,7 @@ bool GCRDisk::load_image_file()
 		}
 	}
 
+	gcr_diag[7] = 1;
 	return true;
 }
 
@@ -391,7 +437,7 @@ bool GCRDisk::load_gcr_file()
 		uint16_t length = len[0] | (len[1] << 8);
 
 		gcr_track_length[halftrack] = length;
-		gcr_data[halftrack] = new(std::nothrow) uint8_t[length];
+		gcr_data[halftrack] = gcr_alloc(length);
 		if (gcr_data[halftrack] == nullptr) {
 			close_image_file();
 			return false;

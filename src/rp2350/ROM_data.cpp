@@ -1047,6 +1047,17 @@ const uint8_t BuiltinBasicROM[BASIC_ROM_SIZE] __aligned(4) EMU_RAM_DATA = {
 
 // Kernal ROM
 /*
+ * The unpatched KERNAL and 1541 ROMs. Commented out originally because
+ * the port always ran the pre-patched c64_fast_reset_rom /
+ * c64_1541_rom and this is 24 KB of flash nobody was reading.
+ *
+ * Processor-level 1541 emulation needs them: it wants a KERNAL with
+ * NO $f2 IEC traps, so the C64 drives the serial bus for real and the
+ * emulated drive can answer. See build_1541_roms() in C64_rp2350.cpp.
+ * Behind the build flag rather than uncommented, so ordinary builds
+ * still do not carry them.
+ */
+#if EMUL_1541_PROC
 const uint8_t BuiltinKernalROM[KERNAL_ROM_SIZE] = {
  0x85, 0x56, 0x20, 0x0f, 0xbc, 0xa5, 0x61, 0xc9,
  0x88, 0x90, 0x03, 0x20, 0xd4, 0xba, 0x20, 0xcc,
@@ -2073,7 +2084,7 @@ const uint8_t BuiltinKernalROM[KERNAL_ROM_SIZE] = {
  0x4c, 0x0a, 0xe5, 0x4c, 0x00, 0xe5, 0x52, 0x52,
  0x42, 0x59, 0x43, 0xfe, 0xe2, 0xfc, 0x48, 0xff
 };
-*/
+#endif  // EMUL_1541_PROC
 // Character ROM
 // Character ROM
 // Resident in SRAM: the VIC reads it for every character cell of every
@@ -2592,7 +2603,7 @@ const uint8_t BuiltinCharROM[CHAR_ROM_SIZE] __aligned(4) EMU_RAM_DATA = {
  0x0f, 0x0f, 0x0f, 0x0f, 0xff, 0xff, 0xff, 0xff,
  0x0f, 0x0f, 0x0f, 0x0f, 0xf0, 0xf0, 0xf0, 0xf0
 };
-/* replaced by already pathed c64_1541.rom.h
+#if EMUL_1541_PROC  // replaced in normal builds by the pre-patched c64_1541.rom.h
 // 1541 Drive ROM
 const uint8_t BuiltinDriveROM[DRIVE_ROM_SIZE] = {
  0x97, 0xe0, 0x43, 0x4f, 0x50, 0x59, 0x52, 0x49,
@@ -4644,4 +4655,4 @@ const uint8_t BuiltinDriveROM[DRIVE_ROM_SIZE] = {
  0x03, 0x05, 0x06, 0x05, 0x09, 0x05, 0x0c, 0x05,
  0x0f, 0x05, 0x01, 0xff, 0xa0, 0xea, 0x67, 0xfe
 };
-*/
+#endif  // EMUL_1541_PROC
