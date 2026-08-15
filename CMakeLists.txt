@@ -182,8 +182,10 @@ option(EMUL_1541_PROC "Emulate the 1541 drive CPU (needed for fastloaders)" OFF)
 #   -DAUTOSTART_RUN=400             then type RUN at this frame (D64 needs it:
 #                                   LOAD"*",8,1 fills the 10-byte keyboard
 #                                   buffer exactly, leaving no room for RUN)
-#   -DAUTOSTART_FIRE=900            after N frames, pulse fire periodically
-#                                   to get past title and menu screens
+#   -DAUTOSTART_FIRE=900            after N frames, pulse fire + SPACE and,
+#                                   on the opposite phase, RETURN - enough
+#                                   to get past title screens and the
+#                                   trainer menus cracked disks add
 set(AUTOSTART "" CACHE STRING "Path on SD to load automatically at boot")
 set(AUTOSTART_RUN "" CACHE STRING "Frame at which to type RUN")
 set(AUTOSTART_FIRE "" CACHE STRING "Pulse joystick fire after this many frames")

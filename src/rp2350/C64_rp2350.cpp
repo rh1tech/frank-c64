@@ -839,11 +839,30 @@ bool c64_run_frame(void)
     {
         static uint32_t fire_frame = 0;
         ++fire_frame;
-        if (fire_frame > AUTOSTART_FIRE && (fire_frame % 90u) < 6u) {
-            c64->TheCIA1->Joystick1 &= ~0x10;
-            c64->TheCIA1->Joystick2 &= ~0x10;
-            c64->TheCIA1->KeyMatrix[7] &= ~(1 << 4);
-            c64->TheCIA1->RevMatrix[4] &= ~(1 << 7);
+        if (fire_frame > AUTOSTART_FIRE) {
+            uint32_t phase = fire_frame % 90u;
+            if (phase < 6u) {
+                // Fire on both ports, plus SPACE (row 7, column 4).
+                c64->TheCIA1->Joystick1 &= ~0x10;
+                c64->TheCIA1->Joystick2 &= ~0x10;
+                c64->TheCIA1->KeyMatrix[7] &= ~(1 << 4);
+                c64->TheCIA1->RevMatrix[4] &= ~(1 << 7);
+            } else if (phase >= 45u && phase < 51u) {
+                // RETURN (row 0, column 1), on the opposite phase.
+                //
+                // Trainer menus - which is what a cracked disk usually
+                // puts between the intro and the game - overwhelmingly
+                // wait on RETURN, and SPACE just toggles their options.
+                // Mayhem in Monsterland's sat on its trainer screen
+                // indefinitely with fire and SPACE alone.
+                //
+                // Alternated rather than pressed together: a menu that
+                // reads "any key" would otherwise get two at once, and
+                // some read the matrix rather than the buffer and see
+                // that as a different key entirely.
+                c64->TheCIA1->KeyMatrix[0] &= ~(1 << 1);
+                c64->TheCIA1->RevMatrix[1] &= ~(1 << 0);
+            }
         }
     }
 #endif
