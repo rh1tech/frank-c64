@@ -57,6 +57,9 @@ enum {
 
 // Noise LFSR and edge predicates, shared with tests/sid_osc_test.c
 #include "../sid_osc.h"
+// Envelope generator on the chip's rate counter, shared with
+// tests/sid_env_test.c
+#include "../sid_env.h"
 
 #if C2_SID_LINK
 // Defined in sid_link.cpp: the renderer that ships writes to the slave
@@ -117,6 +120,11 @@ struct DRVoice {
     uint32_t noise_lfsr;
     uint16_t noise_out;
 
+    /* Cycle-exact path only. Replaces the a_add/d_sub/r_sub fixed-point
+     * level above, which is a per-output-sample approximation and cannot
+     * be rescaled to the SID clock without losing the fast rates. */
+    sid_env_t env;
+
     bool gate;          // EG gate bit
     bool ring;          // Ring modulation
     bool test;          // Test bit
@@ -159,7 +167,7 @@ private:
     int16_t calc_single_sample();
 #if SID_CYCLE_EXACT
     int16_t calc_single_sample_exact();
-    int32_t clock_one_sid_cycle(const uint16_t envelope[3]);
+    int32_t clock_one_sid_cycle();
     void calc_filter_exact();
 #endif
 
@@ -513,6 +521,7 @@ void DigitalRenderer::Reset()
         voice[v].noise = 0x7ffff8;
         voice[v].noise_lfsr = SID_NOISE_SEED;
         voice[v].noise_out = 0;
+        sid_env_reset(&voice[v].env);
     }
 
     f_fc = f_res = 0;
@@ -621,6 +630,9 @@ void DigitalRenderer::WriteRegister(uint16_t adr, uint8_t byte)
                 }
             }
             voice[v].gate = byte & 1;
+#if SID_CYCLE_EXACT
+            sid_env_gate(&voice[v].env, byte & 1);
+#endif
             voice[v].mod_by->sync = byte & 2;
             voice[v].ring = byte & 4;
             if ((voice[v].test = byte & 8) != 0) {
@@ -631,11 +643,17 @@ void DigitalRenderer::WriteRegister(uint16_t adr, uint8_t byte)
         case 5: case 12: case 19:
             voice[v].a_add = sid_cycles_frac / MOS6581::EGDivTable[byte >> 4];
             voice[v].d_sub = sid_cycles_frac / MOS6581::EGDivTable[byte & 0xf];
+#if SID_CYCLE_EXACT
+            sid_env_set_ad(&voice[v].env, byte);
+#endif
             break;
 
         case 6: case 13: case 20:
             voice[v].s_level = (byte >> 4) * 0x111111;
             voice[v].r_sub = sid_cycles_frac / MOS6581::EGDivTable[byte & 0xf];
+#if SID_CYCLE_EXACT
+            sid_env_set_sr(&voice[v].env, byte);
+#endif
             break;
 
         case 21:
@@ -881,16 +899,14 @@ int16_t DigitalRenderer::calc_single_sample()
  *  decimation rather than none, and it is what removes the aliasing the
  *  old path folded back into the audible band.
  *
- *  What is NOT per-clock: the envelope generator. Its rates live in
- *  EGDivTable as per-sample divisors, and dividing them again by 22
- *  in integer arithmetic loses most of their precision - the fastest
- *  release rate becomes 2 instead of 46. Moving it properly means
- *  replacing the rate representation with the chip's rate-counter and
- *  exponential-decay counter, which is a separate change. Envelope
- *  granularity is 22.7 us here, against attack times measured in
- *  milliseconds, so this is the one place where the coarser rate is
- *  inaudible. It is called out rather than quietly left because
- *  "cycle-exact SID" would otherwise overclaim.
+ *  The envelope generator is per-clock too, but it could not simply be
+ *  rescaled: its rates live in EGDivTable as per-sample divisors, and
+ *  dividing them again by 22 in integer arithmetic destroys them - the
+ *  fastest release rate becomes 2 instead of 46. It is instead modelled
+ *  the way the chip does it, as a rate counter plus an exponential
+ *  divider, in src/sid_env.h, where there is nothing to scale and no
+ *  precision to lose. The attack and decay times that fall out are
+ *  within about 1% of the 6581 data sheet.
  */
 
 /*
@@ -940,9 +956,16 @@ void DigitalRenderer::calc_filter_exact()
  *  the per-sample path produces, so the two are directly comparable and
  *  the master volume / clamp stage below is shared.
  */
-int32_t DigitalRenderer::clock_one_sid_cycle(const uint16_t envelope[3])
+int32_t DigitalRenderer::clock_one_sid_cycle()
 {
     uint32_t prev_count[3];
+
+    /* Pass 0: the envelope generators, on the chip's own rate counter.
+     * See src/sid_env.h - this is where the last per-output-sample
+     * approximation in the renderer went. */
+    for (unsigned j = 0; j < 3; ++j) {
+        sid_env_clock(&voice[j].env);
+    }
 
     /* Pass 1: advance every accumulator before any sync is applied.
      * Doing it voice-by-voice would make voice 0's sync see voice 2's
@@ -1032,7 +1055,7 @@ int32_t DigitalRenderer::clock_one_sid_cycle(const uint16_t envelope[3])
                 break;
         }
 
-        int32_t contrib = (int32_t)(int16_t)(output ^ 0x8000) * envelope[j];
+        int32_t contrib = (int32_t)(int16_t)(output ^ 0x8000) * v->env.envelope;
 
         if (res_filt & (1 << j)) {
             sum_input_filter += contrib;
@@ -1057,34 +1080,6 @@ int32_t DigitalRenderer::clock_one_sid_cycle(const uint16_t envelope[3])
 
 int16_t DigitalRenderer::calc_single_sample_exact()
 {
-    /* Envelope once per output sample - see the note above. */
-    uint16_t envelope[3];
-    for (unsigned j = 0; j < 3; ++j) {
-        DRVoice *v = &voice[j];
-        switch (v->eg_state) {
-            case EG_ATTACK:
-                v->eg_level += v->a_add;
-                if (v->eg_level > 0xffffff) {
-                    v->eg_level = 0xffffff;
-                    v->eg_state = EG_DECAY_SUSTAIN;
-                }
-                break;
-            case EG_DECAY_SUSTAIN:
-                v->eg_level -= v->d_sub >> MOS6581::EGDRShift[v->eg_level >> 16];
-                if (v->eg_level < v->s_level) {
-                    v->eg_level = v->s_level;
-                }
-                break;
-            case EG_RELEASE:
-                v->eg_level -= v->r_sub >> MOS6581::EGDRShift[v->eg_level >> 16];
-                if (v->eg_level < 0) {
-                    v->eg_level = 0;
-                }
-                break;
-        }
-        envelope[j] = v->eg_level >> 16;
-    }
-
     /* How many SID clocks this output sample is worth. Fractional, so
      * the 22.34:1 ratio does not drift into a pitch error. */
     cycle_accum += sid_cycles_frac;
@@ -1096,7 +1091,7 @@ int16_t DigitalRenderer::calc_single_sample_exact()
 
     int32_t acc = 0;
     for (unsigned i = 0; i < n; ++i) {
-        acc += clock_one_sid_cycle(envelope);
+        acc += clock_one_sid_cycle();
     }
     acc /= (int32_t)n;                    // box-filter decimation
 

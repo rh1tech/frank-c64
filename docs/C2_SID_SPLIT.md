@@ -18,7 +18,7 @@ compiles to exactly what it does today.
 | Audio verified by capture against a local-sound control | **done** |
 | Cycle-exact *replay* of register writes | **done** |
 | Cycle-exact *oscillators* | **done** |
-| Cycle-exact *envelope* rate counter | not started |
+| Cycle-exact *envelope* rate counter | **done** |
 
 ### Measured on hardware
 
@@ -189,17 +189,56 @@ Measured on hardware, both halves at 504 MHz:
 because the slave does nothing else. That is the entire argument for the
 split, now actually cashed in.
 
-### What "cycle-exact" still does not cover
+### The envelope generator, on the chip's rate counter
 
-The **envelope generator** remains per output sample. Its rates live in
-`EGDivTable` as per-sample divisors, and dividing them again by 22 in
-integer arithmetic destroys them - the fastest release rate becomes 2
-instead of 46. Moving it properly means replacing the representation
-with the chip's rate counter and exponential-decay counter, which is a
-separate change. Envelope granularity here is 22.7 us against attack
-times in milliseconds, so this is the one part where the coarser rate is
-inaudible - but it is called out because "cycle-exact SID" would
-otherwise overclaim.
+This was the last per-output-sample approximation left, and it could not
+be fixed by rescaling. Its rates live in `EGDivTable` as per-sample
+divisors; dividing them again by 22 in integer arithmetic destroys them -
+the fastest release rate becomes 2 instead of 46, and the slowest becomes
+zero.
+
+So it is now modelled the way the chip works, in `src/sid_env.h`: a
+15-bit rate counter clocked at the SID clock, wrapping at the period for
+the current ADSR value and stepping an 8-bit envelope counter; attack
+linear, decay and release through a second divider whose period widens as
+the envelope falls. Represented that way there is nothing to scale and no
+precision to lose - the state is four small integers and the arithmetic
+is exact. `EGDivTable` turns out to be exactly the chip's rate-counter
+periods, which is why the same numbers serve both paths.
+
+`tests/sid_env_test.c` checks the result against the **6581 data sheet**
+rather than against the code, which is the point: an envelope uniformly
+too fast or too slow still sounds like an envelope, and makes every
+instrument wrong in the same direction.
+
+| | attack error | release error |
+|---|---|---|
+| rate 0 | +16.5% | +15.1% |
+| rates 1-8 | +1.3% to +3.5% | +0.1% to +2.3% |
+| rates 9-15 | +1.1% | -0.1% |
+
+Rate 0 is the period table rounding 7.81 up to 9, not the
+implementation. The test also checks that decay stops at the sustain
+level and stays there, that release is genuinely exponential (255->127
+takes 50k clocks, 127->0 takes 246k), and that retriggering mid-release
+resumes from the current level rather than clicking back to zero.
+
+Cost: slave render time 8.9 ms -> 9.9 ms of the 20 ms frame, for three
+rate counters. 0 bad frames, 0 overflows, 2 non-accumulating underruns.
+
+Measured against the two earlier renderers on the same board and title:
+
+| | rms | 40-200 | 200-800 | 800-3k | 3k-8k | 8k+ |
+|---|---|---|---|---|---|---|
+| per-sample everything | -31.4 | 23.3 | 5.4 | -4.6 | -14.9 | -13.7 |
+| per-clock osc, per-sample env | -27.6 | 26.8 | 7.7 | -3.2 | -13.3 | -13.0 |
+| per-clock osc + env | **-26.9** | 27.2 | 8.5 | -2.6 | -12.6 | **-13.9** |
+
+The envelope change is modest and mostly a small lift, except the top
+octave, which *drops* 0.9 dB - the direction expected from removing
+per-sample stair-stepping on the envelope. No clipping anywhere.
+
+### What "cycle-exact" still does not cover
 
 The **filter cutoff mapping** is an approximation: a monotonic straight
 line with plausible endpoints, not the 6581's measured curve. The real
