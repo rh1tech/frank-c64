@@ -99,7 +99,7 @@ mkdir -p "$RELEASE_DIR"
 # 504 MHz; OFF: 378 MHz (252 where PIO HDMI requires it). Composite runs
 # at 504 MHz only. VGA: hstx (DispHSTX, GPIO12-19) and pio (any pins). DVI
 # (frank-sdk's murm back-end): 504 or 252 MHz. The Next's
-# slave (SL for rev A, SB for rev B) at both clocks its master comes in.
+# slave (SL for rev A, SB for rev B) at every clock its master comes in.
 CONFIGS=()
 for oc in ON OFF; do
     for b in M1 M2 NA NB FZ FN Z0 PC AF OL; do CONFIGS+=("$b hdmi $oc"); done
@@ -109,6 +109,7 @@ for oc in ON OFF; do
 done
 CONFIGS+=("Z0 dvi 378")
 CONFIGS+=("M2 composite ON")
+CONFIGS+=("SL sid 252" "SB sid 252")
 # accurate mode (Frodo SC) is the default at 504 MHz on the HSTX boards; the
 # line-based core as an image of its own there, for whoever wants the headroom
 for b in M2 PC FZ FN OL AF; do CONFIGS+=("$b hdmi ON lite"); done

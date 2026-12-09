@@ -6,17 +6,37 @@ Commodore 64 emulator for the FRANK RP2350 boards, built on
 [frank-sdk](https://github.com/rh1tech/frank-sdk). Based on
 [Frodo 4](https://frodo.cebix.net/) by Christian Bauer.
 
-Two emulation cores: Frodo's line-based one, and the cycle-exact Frodo SC
-(accurate mode: raster splits, FLI, sprite multiplexers, the stable-raster
-loaders that jam a line-based emulator). The SID renders off the emulation
-core on every board: on the second RP2350 of FRANK Next, on core 1 of a
-single-chip board. Accurate mode is the default at 504 MHz on the Next and
-on the HSTX boards (10 ms of the 20 ms frame on an M2); the line-based core
-runs at 378 MHz, on the PIO-HDMI boards (M1, Z0), and as the `_lite` image.
+Two emulation cores: Frodo's line-based core and Frodo SC (accurate mode,
+for effects such as raster splits and sprite multiplexing). The SID renders
+on the second RP2350 of FRANK Next, or on core 1 of a single-chip board.
+Accurate mode is the default on the Next at all release clocks and on
+single-chip HSTX HDMI at 504 MHz. Other release images use the line-based
+core, as do the optional 504 MHz HDMI `_lite` images.
+
+**2.00 supports RP2350 only.** RP2040 support from earlier releases has
+been removed. Processor-level 1541 emulation is optional and is **off in
+release images**; custom disk fastloaders may require a custom build.
+
+## Download
+
+Get the UF2 files from [GitHub Releases](https://github.com/rh1tech/frank-c64/releases).
+Choose the board, video output and clock in the filename:
+
+`frank-c64_<board>_<output>_<MHz>[_lite]_2_00.uf2`
+
+`hdmi` supports HDMI audio; `dvi` uses the HDMI connector without HDMI sound.
+On M1/M2/PC, `vga` is the HSTX VGA backend and `vgapio` the PIO backend;
+M1 has PIO VGA only. M2 also has `composite` at 504 MHz. The 504 MHz
+images are overclocked; lower-clock options are 378 MHz or 252 MHz,
+depending on the output. Z0 also has a 378 MHz DVI image.
+
+For FRANK Next, use the matching slave image
+`frank-c64-sid_<sl|sb>_<MHz>_2_00.uf2`: NA pairs with SL, NB with SB,
+and both halves **must use the same clock**, including 252 MHz DVI.
 
 ## Boards
 
-Every frank-sdk board with a picture. The board code (clocks, PSRAM, the
+Stable frank-sdk targets in the release. The board code (clocks, PSRAM, the
 console, hang recovery, video, sound, the microSD, USB, PS/2, NES pads, the
 link) is frank-sdk's: `frank-sdk/docs/boards/<board>.md` has each one's pins.
 
@@ -26,19 +46,19 @@ link) is frank-sdk's: `frank-sdk/docs/boards/<board>.md` has each one's pins.
 | `M1` | Murmulator 1.x + Pico 2 | HDMI (PIO), DVI, VGA | I2S DAC, PWM, HDMI | USB, PS/2, NES | line | core 1 |
 | `NA` + `SL` | FRANK Next rev A (and FRANK Core 2), master + slave | HDMI, DVI | TLV320 (I2S), HDMI | USB | **accurate** | the slave |
 | `NB` + `SB` | FRANK Next rev B, master + slave | HDMI, DVI | TLV320 (I2S), HDMI | USB | **accurate** | the slave |
-| `FZ`§ | FRANK Z0 | HDMI, DVI | TLV320, PCM5122 HAT, HDMI | PIO-USB | line | core 1 |
-| `FN`§ | FRANK Nano | HDMI, DVI | HDMI | PIO-USB | line | core 1 |
+| `FZ` | FRANK Z0 | HDMI, DVI | TLV320, PCM5122 HAT, HDMI | PIO-USB | accurate on 504 MHz HDMI, otherwise line | core 1 |
+| `FN` | FRANK Nano | HDMI, DVI | HDMI | PIO-USB | accurate on 504 MHz HDMI, otherwise line | core 1 |
 | `Z0` | Waveshare RP2350-PiZero | HDMI (PIO), DVI | PCM5122 HAT, I2S module, PWM, HDMI | USB / PIO-USB, PS/2, NES | line | core 1 |
-| `PC`§ | Olimex PICO-PC + Pico 2 | HDMI, DVI, VGA | PWM, HDMI | USB, PS/2, NES | line | core 1 |
-| `TW` | UKTailwind Pico Computer 3 (unstable in frank-sdk; not in release builds) | HDMI, DVI | PCM5102A, HDMI | USB, PS/2, NES | line | core 1 |
-| `OL`§ | Olimex RP2350pc | HDMI, DVI | ES8311, HDMI | USB | line | core 1 |
-| `AF`§ | Adafruit Fruit Jam | HDMI, DVI | TLV320, HDMI | PIO-USB | line | core 1 |
+| `PC` | Olimex PICO-PC + Pico 2 | HDMI, DVI, VGA | PWM, HDMI | USB, PS/2, NES | accurate on 504 MHz HDMI, otherwise line | core 1 |
+| `OL` | Olimex RP2350pc | HDMI, DVI | ES8311, HDMI | USB | accurate on 504 MHz HDMI, otherwise line | core 1 |
+| `AF` | Adafruit Fruit Jam | HDMI, DVI | TLV320, HDMI | PIO-USB | accurate on 504 MHz HDMI, otherwise line | core 1 |
 
-§ accurate at 504 MHz on HDMI, as the M2.
+`TW` (UKTailwind Pico Computer 3) can be built from source but is excluded
+from releases because frank-sdk marks it unstable.
 
-8 MB of PSRAM is needed for disk images (the GCR-encoded disk lives there)
-and cartridges; the machine itself runs from SRAM. RP2040 boards are not
-supported any more: frank-sdk is RP2350 only.
+PSRAM provides space for large cartridges and GCR-encoded disks. A board
+without PSRAM can still run the machine and some smaller cartridges, but
+available memory limits what can be loaded.
 
 ## Screenshots
 
@@ -67,7 +87,7 @@ cd frank-c64
 ./build.sh M2 hid -DFRANK_VIDEO_OUT=vga
 ./build.sh M2 -DC64_ACCURATE=OFF       # the line-based core instead of the cycle-exact one
 ./build.sh NA hid && ./build.sh SL     # both halves of FRANK Next, at one clock
-./release.sh                           # every board, output and clock into release/
+./release.sh 2.00                      # stable release matrix into release/
 ```
 
 `build.sh` puts each variant in its own directory under `build/`; the image
@@ -82,9 +102,11 @@ Options (cmake `-D...`):
 | `FRANK_BOARD` | `M2` | the board, above |
 | `FRANK_VIDEO_OUT` | `hdmi` | `hdmi`, `vga` (M1, M2, PC), `composite` (M2) |
 | `FRANK_HDMI_BACKEND` | the board's | `murm`: plain DVI over PIO, for older DVI monitors (no HDMI sound) |
+| `FRANK_VGA_BACKEND` | the board's | `hstx` or `pio` where available |
 | `FRANK_CONSOLE` | `none` on M1/M2/PC, `uart` on NA/NB/TW/OL, `usb` elsewhere | `usb` takes the native port from the keyboard (the bench build) |
 | `C64_OVERCLOCK` | `ON` | 504 MHz; `OFF`: 378 MHz (252 where PIO HDMI needs it) |
-| `C64_ACCURATE` | `ON` on NA/NB and at 504 MHz on HDMI over HSTX, else `OFF` | Frodo SC: cycle-exact CPU, VIC-II, CIAs and 1541 |
+| `C64_MHZ` | unset | explicit clock override, e.g. `252` for a Next slave paired with a 252 MHz master |
+| `C64_ACCURATE` | `ON` on NA/NB and at 504 MHz on HDMI over HSTX, else `OFF` | Frodo SC: cycle-exact CPU, VIC-II and CIAs; 1541 CPU emulation is a separate option |
 | `C64_SID_OFFLOAD` | `link` on NA/NB, else `core1` | where the SID renders; `none` keeps it on the emulation core (the A/B control) |
 | `C64_SID_CYCLE_EXACT` | `ON` at 378 MHz and above | the offloaded SID's oscillators at the SID clock |
 | `C64_EMUL_1541_PROC` | `OFF` | the 1541's own 6502 against the GCR image (fastloaders) |
@@ -95,18 +117,23 @@ Options (cmake `-D...`):
 ### Flashing
 
 ```sh
-./flash.sh M2                          # ~BOOT~ over the console and picotool by serial (frank-sdk's bench),
-                                       # else picotool with the board in BOOTSEL
+./flash.sh M2 path/to/image.uf2        # frank-sdk bench: ~BOOT~ and picotool by serial
 ```
 
 Both halves of FRANK Next must run the same clock: the master checks the
 slave's at HELLO and refuses a mismatch (the machine then runs silent).
+Without a configured frank-sdk bench, `flash.sh` falls back to picotool.
 
 ## SD card
 
 FAT32 or exFAT. Disk images and programs go in `/c64` (any directory works:
 the file browser remembers where it was). D64, G64 and D81 disk images, PRG
 files and CRT cartridges (EasyFlash included).
+
+The release images use DOS-level disk emulation for fast loading. To try
+drive-CPU emulation for software that needs a 1541 fastloader, build with
+`-DC64_EMUL_1541_PROC=ON`; this remains experimental and can reduce frame
+rate while loading. Drive mode is selected at build time, not in settings.
 
 The USB-console build can copy an image without removing the card:
 
@@ -173,10 +200,11 @@ request; Esc or F11 closes.
 ### The settings (F12)
 
 Audio (device, volume, SID model), Video (palette), Input (joystick port,
-cursor keys), Drive (eject, remove the cartridge), System (CPU and PSRAM
+cursor keys), Drive (eject, remove the cartridge, show drive mode), System (CPU and PSRAM
 clocks from the next start, the file to load at boot, a restart), Save
 settings, Reset C64. A clock that fails to boot comes back to the build's
-by itself.
+by itself. Select HDMI audio for a TV or monitor; for VGA or composite,
+use an available DAC, codec or PWM output instead.
 
 ### The console (the bench build)
 
@@ -189,6 +217,9 @@ grabs frames of the picture through the capture stick.
 
 ## Accuracy and performance
 
+- Release hardware checks covered M2 HDMI, VGA and composite, Z0 PIO HDMI,
+  and OL HDMI. Other targets were built but not all hardware-tested. Heavy
+  digi/sprite workloads and processor-level drive emulation need wider testing.
 - [docs/ACCURACY.md](docs/ACCURACY.md) — accurate mode against VICE, and what does not discriminate
 - [docs/PERFORMANCE.md](docs/PERFORMANCE.md) — measured frame budgets, the SRAM relocation, the scan-out
 - [docs/C2_SID_SPLIT.md](docs/C2_SID_SPLIT.md) — the SID seam: why it is at the frame, not at $D400
