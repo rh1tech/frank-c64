@@ -44,6 +44,17 @@ Two things the first day's numbers taught:
   and the reply had to carry every sample rendered, not only up to the
   next request's size, or the jitter in the requests drained the ring.
 
+**A dark line flickering in the top and bottom borders** (seen on the M2
+over HDMI, in accurate mode, about once a second, a different line each
+time): not the signal. Frodo SC writes a line in the vertical border twice
+as it emulates it - the background colour cycle by cycle, then the border
+colour over it at the end of the line - and the scan-out, which is not
+synchronised to the emulation, read the half-way state. The VIC now draws
+into a line buffer and copies the finished line to the frame buffer
+(`line_buf` in VIC_SC.cpp). Measured through the capture stick at 30 fps:
+15 of 360 frames carried such a line before, 0 of 600 after. The copy
+costs 0.14 ms a frame (10.3 to 10.5 ms at the prompt).
+
 Sound through the I2S DAC and, after `~C audio hdmi~` and a `~RST~`, through
 HDMI (measured on the capture stick: not silent, 2.6 kHz peak in the intro
 tune); the warm restart came back with PSRAM. `PRINT 2+2` typed through

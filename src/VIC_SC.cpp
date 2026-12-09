@@ -146,6 +146,19 @@ uint16_t MultiExpTable[256] = {
  *  Constructor: Initialize variables
  */
 
+/*
+ *  FRANK C64: the line is drawn here and copied to the frame buffer when it
+ *  is finished (cycle 61), not drawn in the frame buffer itself. A line in
+ *  the vertical border is written twice as it is emulated - the background
+ *  colour cycle by cycle, then the border colour over it at the end of the
+ *  line - and the scan-out, which is not synchronised to the emulation,
+ *  showed the half-way state as a dark line flickering in the top and
+ *  bottom borders. One copy of a finished line has no half-way state that
+ *  differs from the picture.
+ */
+alignas(4) static uint8_t line_buf[DISPLAY_X];
+
+
 MOS6569::MOS6569(C64 *c64, Display *disp, MOS6510 *CPU, uint8_t *RAM, const uint8_t *Char, uint8_t *Color)
 	: ram(RAM), char_rom(Char), color_ram(Color), the_c64(c64), the_display(disp), the_cpu(CPU)
 {
@@ -155,7 +168,8 @@ MOS6569::MOS6569(C64 *c64, Display *disp, MOS6510 *CPU, uint8_t *RAM, const uint
 	bitmap_base = 0;
 
 	// Get bitmap info
-	chunky_ptr = chunky_line_start = disp->BitmapBase();
+	chunky_ptr = chunky_line_start = line_buf;	// FRANK C64: the line buffer
+	frame_line = disp->BitmapBase();
 	xmod = disp->BitmapXMod();
 
 	// Initialize VIC registers
@@ -1638,7 +1652,7 @@ C64_HOT_INLINE unsigned MOS6569::EmulateCycle()
 
 				retFlags = VIC_VBLANK;
 
-				chunky_line_start = the_display->BitmapBase();
+				frame_line = the_display->BitmapBase();	// FRANK C64: chunky_line_start stays the line buffer
 				xmod = the_display->BitmapXMod();
 
 				// Trigger raster IRQ if IRQ in line 0
@@ -2128,8 +2142,9 @@ C64_HOT_INLINE unsigned MOS6569::EmulateCycle()
 				}
 #endif
 
-				// Increment pointer in chunky buffer
-				chunky_line_start += xmod;
+				// FRANK C64: the finished line to the frame buffer
+				memcpy(frame_line, line_buf, DISPLAY_X);
+				frame_line += xmod;
 			}
 
 			// Clear sprite latches

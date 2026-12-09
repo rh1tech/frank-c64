@@ -111,6 +111,9 @@ private:
 
 	uint8_t *chunky_line_start;		// Pointer to start of current line in bitmap buffer
 	int xmod;						// Number of bytes per row
+#ifdef FRODO_SC
+	uint8_t *frame_line;			// FRANK C64: the frame buffer row the finished line is copied to
+#endif
 
 	uint16_t raster_y;				// Current raster line
 	uint16_t irq_raster;			// Interrupt raster line
