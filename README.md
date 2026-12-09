@@ -10,8 +10,9 @@ Two emulation cores: Frodo's line-based core and Frodo SC (accurate mode,
 for effects such as raster splits and sprite multiplexing). The SID renders
 on the second RP2350 of FRANK Next, or on core 1 of a single-chip board.
 Accurate mode is the default on the Next at all release clocks and on
-single-chip HSTX HDMI at 504 MHz. Other release images use the line-based
-core, as do the optional 504 MHz HDMI `_lite` images.
+every other board at 504 MHz, including VGA, composite and PIO HDMI/DVI.
+Other release images use the line-based core, as do the optional 504 MHz
+HDMI `_lite` images.
 
 **2.00 supports RP2350 only.** RP2040 support from earlier releases has
 been removed. Processor-level 1541 emulation is optional and is **off in
@@ -42,16 +43,16 @@ link) is frank-sdk's: `frank-sdk/docs/boards/<board>.md` has each one's pins.
 
 | Target | Board | Video | Sound | Input | Core | SID |
 |---|---|---|---|---|---|---|
-| `M2` | FRANK M2 / Murmulator 2.0 pinout (FRANK, PGA, MegaFRANK, miniFRANK) | HDMI, DVI, VGA, composite | I2S DAC, PWM, HDMI | USB, PS/2, NES | **accurate** (HDMI, 504 MHz) | core 1 |
-| `M1` | Murmulator 1.x + Pico 2 | HDMI (PIO), DVI, VGA | I2S DAC, PWM, HDMI | USB, PS/2, NES | line | core 1 |
+| `M2` | FRANK M2 / Murmulator 2.0 pinout (FRANK, PGA, MegaFRANK, miniFRANK) | HDMI, DVI, VGA, composite | I2S DAC, PWM, HDMI | USB, PS/2, NES | accurate at 504 MHz | core 1 |
+| `M1` | Murmulator 1.x + Pico 2 | HDMI (PIO), DVI, VGA | I2S DAC, PWM, HDMI | USB, PS/2, NES | accurate at 504 MHz | core 1 |
 | `NA` + `SL` | FRANK Next rev A (and FRANK Core 2), master + slave | HDMI, DVI | TLV320 (I2S), HDMI | USB | **accurate** | the slave |
 | `NB` + `SB` | FRANK Next rev B, master + slave | HDMI, DVI | TLV320 (I2S), HDMI | USB | **accurate** | the slave |
-| `FZ` | FRANK Z0 | HDMI, DVI | TLV320, PCM5122 HAT, HDMI | PIO-USB | accurate on 504 MHz HDMI, otherwise line | core 1 |
-| `FN` | FRANK Nano | HDMI, DVI | HDMI | PIO-USB | accurate on 504 MHz HDMI, otherwise line | core 1 |
-| `Z0` | Waveshare RP2350-PiZero | HDMI (PIO), DVI | PCM5122 HAT, I2S module, PWM, HDMI | USB / PIO-USB, PS/2, NES | line | core 1 |
-| `PC` | Olimex PICO-PC + Pico 2 | HDMI, DVI, VGA | PWM, HDMI | USB, PS/2, NES | accurate on 504 MHz HDMI, otherwise line | core 1 |
-| `OL` | Olimex RP2350pc | HDMI, DVI | ES8311, HDMI | USB | accurate on 504 MHz HDMI, otherwise line | core 1 |
-| `AF` | Adafruit Fruit Jam | HDMI, DVI | TLV320, HDMI | PIO-USB | accurate on 504 MHz HDMI, otherwise line | core 1 |
+| `FZ` | FRANK Z0 | HDMI, DVI | TLV320, PCM5122 HAT, HDMI | PIO-USB | accurate at 504 MHz | core 1 |
+| `FN` | FRANK Nano | HDMI, DVI | HDMI | PIO-USB | accurate at 504 MHz | core 1 |
+| `Z0` | Waveshare RP2350-PiZero | HDMI (PIO), DVI | PCM5122 HAT, I2S module, PWM, HDMI | USB / PIO-USB, PS/2, NES | accurate at 504 MHz | core 1 |
+| `PC` | Olimex PICO-PC + Pico 2 | HDMI, DVI, VGA | PWM, HDMI | USB, PS/2, NES | accurate at 504 MHz | core 1 |
+| `OL` | Olimex RP2350pc | HDMI, DVI | ES8311, HDMI | USB | accurate at 504 MHz | core 1 |
+| `AF` | Adafruit Fruit Jam | HDMI, DVI | TLV320, HDMI | PIO-USB | accurate at 504 MHz | core 1 |
 
 `TW` (UKTailwind Pico Computer 3) can be built from source but is excluded
 from releases because frank-sdk marks it unstable.
@@ -94,6 +95,9 @@ cd frank-c64
 is `<board>_frank-c64_<output>_<MHz>.uf2` (the slave's
 `<board>_frank-c64-sid_<MHz>.uf2`). It needs the Pico SDK 2.2 at
 `PICO_SDK_PATH` (or `~/pico/pico-sdk`), CMake, Ninja and the ARM GCC toolchain.
+Existing build directories retain cached CMake options; pass
+`-DC64_ACCURATE=ON` explicitly or use a fresh build directory to pick up
+the new default.
 
 Options (cmake `-D...`):
 
@@ -106,7 +110,7 @@ Options (cmake `-D...`):
 | `FRANK_CONSOLE` | `none` on M1/M2/PC, `uart` on NA/NB/TW/OL, `usb` elsewhere | `usb` takes the native port from the keyboard (the bench build) |
 | `C64_OVERCLOCK` | `ON` | 504 MHz; `OFF`: 378 MHz (252 where PIO HDMI needs it) |
 | `C64_MHZ` | unset | explicit clock override, e.g. `252` for a Next slave paired with a 252 MHz master |
-| `C64_ACCURATE` | `ON` on NA/NB and at 504 MHz on HDMI over HSTX, else `OFF` | Frodo SC: cycle-exact CPU, VIC-II and CIAs; 1541 CPU emulation is a separate option |
+| `C64_ACCURATE` | `ON` on NA/NB and at 504 MHz, else `OFF` | Frodo SC: cycle-exact CPU, VIC-II and CIAs; 1541 CPU emulation is a separate option |
 | `C64_SID_OFFLOAD` | `link` on NA/NB, else `core1` | where the SID renders; `none` keeps it on the emulation core (the A/B control) |
 | `C64_SID_CYCLE_EXACT` | `ON` at 378 MHz and above | the offloaded SID's oscillators at the SID clock |
 | `C64_EMUL_1541_PROC` | `OFF` | the 1541's own 6502 against the GCR image (fastloaders) |
@@ -217,9 +221,10 @@ grabs frames of the picture through the capture stick.
 
 ## Accuracy and performance
 
-- Release hardware checks covered M2 HDMI, VGA and composite, Z0 PIO HDMI,
-  and OL HDMI. Other targets were built but not all hardware-tested. Heavy
-  digi/sprite workloads and processor-level drive emulation need wider testing.
+- Accurate-mode bench builds were exercised on M2 HDMI, VGA and composite,
+  Z0 PIO HDMI, and OL HDMI. Release HID images and other board/output
+  combinations have not all been hardware-tested. Heavy digi/sprite
+  workloads and processor-level drive emulation need wider testing.
 - [docs/ACCURACY.md](docs/ACCURACY.md) — accurate mode against VICE, and what does not discriminate
 - [docs/PERFORMANCE.md](docs/PERFORMANCE.md) — measured frame budgets, the SRAM relocation, the scan-out
 - [docs/C2_SID_SPLIT.md](docs/C2_SID_SPLIT.md) — the SID seam: why it is at the frame, not at $D400

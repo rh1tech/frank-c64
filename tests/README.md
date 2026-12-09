@@ -22,6 +22,13 @@ cc -std=c11 -O2 -Wall -Wextra -Werror -I tests/ui_preview/stubs -I frank-sdk/dri
 python3 tests/upload_client_test.py
 ```
 
+The core-selection configuration test also needs the firmware build tools
+and Pico SDK:
+
+```sh
+python3 tests/accurate_default_test.py
+```
+
 The firmware UI can be drawn on the desktop too, to PNG files, from the
 same sources the board draws with (the board services stubbed in
 `tests/ui_preview/stubs`): the welcome screen, the file browser and the
@@ -47,3 +54,4 @@ cc -O1 -Wall -Wno-unused-parameter -I tests/ui_preview/stubs -I src -I src/rp235
 | `profile_test.c` | Compiles the production frame profiler with a simulated DWT counter. Long audio waits must not inflate work p95/max or deadline misses; also checks counter wraparound, percentile overflow reporting and report-window reset. |
 | `sid_core1_test.c` | Compiles the production core-1 SID transport with a simulated worker. A catch-up job finishing after 4 ms must retain both its samples and the next frame's events; a genuinely stuck worker must still time out without overwriting the pending job. |
 | `console_upload_test.c`, `upload_client_test.py` | Production serial receiver and host client: CRC/readback verification, block boundaries, existing-file refusal, timeout/corruption/write/close/rename failure cleanup, and rejection of malformed acknowledgements or command-injecting paths. |
+| `accurate_default_test.py` | Fresh CMake configurations select accurate mode at 504 MHz across video backends, retain lower-clock and Next defaults, and respect explicit overrides. |

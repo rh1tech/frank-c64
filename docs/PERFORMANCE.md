@@ -298,8 +298,8 @@ and restarting, captured intro music measures RMS 2983; a silent
 cartridge-menu sample measured only 128 and is not counted as music.
 
 This establishes a working accurate-core build on PIO HDMI, not full
-Z0 qualification or worst-case frame-time measurements. Its default
-core selection is unchanged.
+Z0 qualification or worst-case frame-time measurements. Accurate mode
+is now the 504 MHz default for all video backends.
 
 ### OL HDMI compatibility check
 

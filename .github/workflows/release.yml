@@ -81,6 +81,11 @@ jobs:
 
             **Clocks:** 504 MHz, and 378 MHz (252 where PIO HDMI needs it).
 
+            **Emulation:** accurate mode on the Next at every clock and on other
+            boards at 504 MHz, for all video outputs. `_lite` images and other
+            lower-clock single-chip images use the line-based core. Not all
+            boards and output combinations have been hardware-tested.
+
             ### How to flash
             Use a UF2 flashing tool appropriate for your board and select the image
             matching its board, output and clock.

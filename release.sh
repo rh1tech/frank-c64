@@ -110,8 +110,7 @@ done
 CONFIGS+=("Z0 dvi 378")
 CONFIGS+=("M2 composite ON")
 CONFIGS+=("SL sid 252" "SB sid 252")
-# accurate mode (Frodo SC) is the default at 504 MHz on the HSTX boards; the
-# line-based core as an image of its own there, for whoever wants the headroom
+# Line-based alternatives to the 504 MHz accurate HDMI images.
 for b in M2 PC FZ FN OL AF; do CONFIGS+=("$b hdmi ON lite"); done
 
 BUILD_COUNT=0
@@ -135,6 +134,9 @@ for config in "${CONFIGS[@]}"; do
         EXTRA=(-DFRANK_HDMI_BACKEND=murm)
     fi
     [[ "$OUT" == sid ]] && VIDEO_OUT=hdmi   # the slave has no picture; the option is ignored
+    if [[ "$OUT" != sid && "$OC" == ON && -z "$ACC" ]]; then
+        EXTRA+=(-DC64_ACCURATE=ON)
+    fi
     echo ""
     echo -e "${CYAN}[$BUILD_COUNT/$TOTAL_BUILDS] $BOARD $OUT overclock=$OC $BACKEND${NC}"
 

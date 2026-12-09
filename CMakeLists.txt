@@ -120,21 +120,17 @@ endif()
 #
 # This is what raster splits, FLI, sprite multiplexers and most fastloaders
 # need - line-based emulation cannot express an effect that changes a VIC
-# register partway through a raster line. It costs several times Frodo
-# Lite: 16.1-17.1 ms of the 20 ms frame at 504 MHz with the SID rendered
-# on core 1 (docs/PERFORMANCE.md, after the CIA and VIC fast paths of
-# December 2026), so it needs 504 MHz: the default there on the Next (the
-# slave renders the SID) and on the HSTX boards, whose core 1 has only the
-# HSTX line interrupt beside the SID. Off at 378 and 252 MHz, and on the
-# PIO-HDMI boards (M1, Z0, murm) until their core 1 load is measured;
-# -DC64_ACCURATE=ON/OFF overrides either way.
+# register partway through a raster line. It costs more than Frodo Lite:
+# see docs/PERFORMANCE.md for measurements and qualification limits.
+# Default to accurate on the Next at every clock and on all other boards
+# at 504 MHz, regardless of video backend. -DC64_ACCURATE=ON/OFF overrides.
 #
 # FRODO_SC changes class layouts across CPUC64.h, VIC.h, CIA.h, VIA.h and
 # CPU1541.h, so the source swap below is all-or-nothing - mixing an SC
 # object with a Lite one gives silent memory corruption, not a link error.
 if(FRANK_BOARD MATCHES "^(NA|NB)$")
     set(_accurate_default ON)
-elseif(C64_CPU_MHZ GREATER_EQUAL 504 AND NOT _pio_hdmi AND FRANK_VIDEO_OUT STREQUAL "hdmi")
+elseif(C64_CPU_MHZ GREATER_EQUAL 504)
     set(_accurate_default ON)
 else()
     set(_accurate_default OFF)
