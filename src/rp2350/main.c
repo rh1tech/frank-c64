@@ -23,6 +23,7 @@
 #include "audio.h"
 #include "board_config.h"
 #include "c64_api.h"
+#include "console_upload.h"
 #include "disk_loader.h"
 #include "frank/platform.h"
 #include "frank/storage.h"
@@ -42,6 +43,8 @@ bool sd_card_ok;
 
 static uint32_t total_frames;
 static uint32_t fps_frames, fps_t0, fps_last;
+static char upload_request[256];
+static bool upload_pending;
 
 /* ---- the console's commands (~C name args~) ---- */
 
@@ -113,6 +116,15 @@ static void cmd_files(const char *a) {
         const disk_entry_t *e = disk_loader_get_entry(i);
         printf("  %-3s %8lu %s\n", disk_loader_type_name(e->type), (unsigned long)e->size, e->name);
     }
+}
+
+static void cmd_upload(const char *a) {
+    if (upload_pending || strlen(a) >= sizeof(upload_request)) {
+        printf("UPLOAD ERROR request busy or too long\n");
+        return;
+    }
+    strcpy(upload_request, a);
+    upload_pending = true;
 }
 
 /* ~C key TOKEN...~: keystrokes from the console, for the bench (tools/keys.py).
@@ -188,7 +200,8 @@ int main(void) {
     frank_console_add("stat", cmd_stat, "frames, fps, the sound output, what is loaded");
     frank_console_add("sid", cmd_sid, "the SID renderer: where, online, exchanges");
     frank_console_add("files", cmd_files, "list the file browser's directory");
-    frank_console_add("key", cmd_key, "KEY...: keystrokes (f10, down*3, enter, +lshift, -lshift; a-z 0-9 esc space...)");
+    frank_console_add("upload", cmd_upload, "SIZE CRC32 /PATH: checked serial upload (tools/upload.py)");
+    frank_console_add("key", cmd_key, "KEY...: keystrokes (f11, down*3, enter, +lshift, -lshift; a-z 0-9 esc space...)");
 
     /* The SD card first: frank-c64.ini may change the CPU and PSRAM clocks,
      * which has to happen before the picture and the sound start. */
@@ -215,7 +228,7 @@ int main(void) {
      * c64_init() finds it already probed */
     sid_offload_init();
 
-    /* the welcome screen: three seconds, or the autostart's countdown */
+    /* the welcome screen: eight seconds, or a key to skip/cancel autostart */
     const bool autostart = ui_shell_welcome(ui_clocks_reverted ? "CLOCKS RESET: THE LAST START FAILED" : NULL);
 
     c64_init();
@@ -235,6 +248,13 @@ int main(void) {
         frank_watchdog_feed();
         frank_console_poll(NULL, on_cmd);
         frank_prof_dump_if_done();
+
+        /* Console commands also run inside audio_pace(): do slow transfers
+         * here, outside its deadline and the measured emulation frame. */
+        if (upload_pending) {
+            upload_pending = false;
+            if (console_upload(upload_request)) audio_resume();
+        }
 
         if (input_take_files_request()) run_ui(ui_files_run);
         if (input_take_settings_request()) run_ui(ui_menu_run);

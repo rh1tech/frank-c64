@@ -1,5 +1,5 @@
 /*
- *  ui_files.c - the file browser (F10): disk images, programs and cartridges
+ *  ui_files.c - the file browser (F11): disk images, programs and cartridges
  *
  *  FRANK C64 - Commodore 64 emulator for RP2350
  *  Copyright (c) 2024-2026 Mikhail Matveev <xtreme@rh1.tech>
@@ -10,7 +10,7 @@
  *  line, the status line with the keys. Enter on a directory opens it, on a
  *  file loads it (a PRG runs, a disk is mounted and LOAD"*",8,1 typed, a
  *  cartridge is inserted and the machine reset); M mounts a disk without
- *  loading; Backspace goes up; Delete deletes, after a request; Esc or F10
+ *  loading; Backspace goes up; Delete deletes, after a request; Esc or F11
  *  closes. The directory is kept in frank-c64.ini.
  */
 #include "ui.h"
@@ -182,7 +182,7 @@ static bool handle_key(int k) {
     status_msg[0] = 0;
     switch (k) {
     case UIK_ESCAPE:
-    case UIK_F10:
+    case UIK_F11:
         return false;
     case UIK_UP: if (n) sel = (sel + n - 1) % n; break;
     case UIK_DOWN: if (n) sel = (sel + 1) % n; break;

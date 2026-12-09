@@ -191,7 +191,7 @@ static const node_t drive_kids[] = {
      .help = "Take the disk out of\ndrive 8."},
     {"Remove cartridge", K_ACTION, .visible = has_cart, .run = do_remove_cart,
      .help = "Pull the cartridge.\nReset the C64 after\nit (Ctrl+Alt+Del)."},
-    {"Drive 8 mode", K_RADIO, 0, 0, .opts = (const char *const[]){
+    {"Drive mode", K_RADIO, 0, 0, .opts = (const char *const[]){
 #if EMUL_1541_PROC
         "1541 CPU"
 #else
@@ -318,10 +318,12 @@ static void draw_right(const node_t *n) {
         const int c = rows_of(n, rows);
         const int fit = (y1 - 8 - y) / 11;
         for (int i = 0; i < c && i < fit; i++, y += 11) {
-            ui_text(ix, y, (i == fit - 1 && c > fit) ? "..." : rows[i]->label, U_TEXT);
+            const char *label = (i == fit - 1 && c > fit) ? "..." : rows[i]->label;
+            ui_text(ix, y, label, U_TEXT);
             if (i == fit - 1 && c > fit) break;
             value_text(rows[i], buf, sizeof(buf));
-            ui_text_right(x1 - 10, y, buf, U_VAL);
+            if (ix + ui_text_w(label) + UI_FONT_W <= x1 - 10 - ui_text_w(buf))
+                ui_text_right(x1 - 10, y, buf, U_VAL);
         }
         y += 6;
         break;
@@ -373,9 +375,10 @@ static void draw(void) {
         const int y = LY0 + 2 + r * ROW_H;
         const bool s = i == *sel;
         if (s) ui_fill(LX0 + 2, y, LX1 - LX0 - 4, ROW_H, U_SEL);
-        ui_text_n(LX0 + 5, y + 2, rows[i]->label, 13, s ? U_WHITE : U_TEXT);
+        const int label_end = ui_text_n(LX0 + 5, y + 2, rows[i]->label, 13, s ? U_WHITE : U_TEXT);
         value_text(rows[i], buf, sizeof(buf));
-        ui_text_right(LX1 - 6, y + 2, buf, s ? U_WHITE : U_VAL);
+        if (label_end + UI_FONT_W <= LX1 - 6 - ui_text_w(buf))
+            ui_text_right(LX1 - 6, y + 2, buf, s ? U_WHITE : U_VAL);
     }
     if (c > LIST_ROWS) {
         const int h = LY1 - LY0 - 4;

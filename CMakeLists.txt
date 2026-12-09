@@ -234,6 +234,7 @@ set(CMAKE_CXX_STANDARD 20)
 # version.txt holds "MAJOR MINOR" (release.sh writes it): "1 6" is 1.06. A
 # change to it configures every build directory again.
 set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS ${CMAKE_CURRENT_LIST_DIR}/version.txt)
+set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${CMAKE_CURRENT_LIST_DIR}/version.txt")
 file(READ "${CMAKE_CURRENT_LIST_DIR}/version.txt" C64_VERSION_RAW)
 string(STRIP "${C64_VERSION_RAW}" C64_VERSION_RAW)
 string(REGEX REPLACE "[ \t.]+" ";" C64_VERSION_PARTS "${C64_VERSION_RAW}")
@@ -360,6 +361,7 @@ endif()
 add_executable(frank-c64
     # the platform layer, on frank-sdk
     src/rp2350/main.c
+    src/rp2350/console_upload.c
     src/rp2350/video.c
     src/rp2350/audio.c
     src/rp2350/input.cpp

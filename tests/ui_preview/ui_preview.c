@@ -16,6 +16,7 @@
  * SPDX-License-Identifier: GPL-2.0-or-later
  */
 #include <stdio.h>
+#include <assert.h>
 #include <stdlib.h>
 #include <string.h>
 #include <zlib.h>
@@ -23,6 +24,7 @@
 #include "board_config.h"
 #include "c64_api.h"
 #include "disk_loader.h"
+#include "font6x8.h"
 #include "ui.h"
 #include "video.h"
 #include "hardware/structs/qmi.h"
@@ -85,6 +87,7 @@ static void snapshot(const char *name) {
 
 /* ---- the board's services, stubbed ---- */
 static uint32_t fake_ms;
+static uint32_t first_boot_ok = UINT32_MAX;
 uint32_t to_ms_since_boot(absolute_time_t t) { (void)t; return fake_ms; }
 absolute_time_t get_absolute_time(void) { return 0; }
 void busy_wait_us_32(uint32_t us) { (void)us; }
@@ -111,7 +114,7 @@ ui_cfg_t ui_cfg = {.volume = 16, .joy_port = 2, .arrows_joystick = 1, .dir = "/c
 bool ui_clocks_reverted;
 const char *const ui_audio_names[C64_AUDIO_COUNT] = {"auto", "hdmi", "speaker", "headphones", "hat"};
 bool ui_cfg_save(void) { return true; }
-void ui_cfg_boot_ok(void) {}
+void ui_cfg_boot_ok(void) { if (first_boot_ok == UINT32_MAX) first_boot_ok = fake_ms; }
 
 char c64_last_loaded[128] = "/c64/games/Turrican II.d64";
 char c64_mounted_disk[128] = "/c64/games/Turrican II.d64";
@@ -158,13 +161,61 @@ const char *disk_loader_type_name(int t) {
 static const int *script;
 static int script_n, script_i;
 static const char *script_name;
+static bool welcome_mode, welcome_snapshots;
+static uint32_t welcome_start;
+static int welcome_keys[2], welcome_key_i, welcome_shot_i;
 
 int ui_key(int timeout_ms) {
+    if (welcome_mode) {
+        assert(ui_mode);
+        const uint32_t elapsed = fake_ms - welcome_start;
+        static const uint32_t times[] = {0, 1200, 4000, 7600};
+        if (welcome_snapshots && welcome_shot_i < 4 && elapsed >= times[welcome_shot_i]) {
+            char name[64];
+            snprintf(name, sizeof(name), "%s_%lu", script_name, (unsigned long)elapsed);
+            snapshot(name);
+            ++welcome_shot_i;
+        }
+        if (welcome_key_i < 2 && welcome_keys[welcome_key_i] >= 0
+            && elapsed >= (uint32_t)welcome_keys[welcome_key_i]) {
+            ++welcome_key_i;
+            return UIK_SPACE;
+        }
+        fake_ms += timeout_ms > 0 ? (uint32_t)timeout_ms : 20;
+        return -1;
+    }
     (void)timeout_ms;
     if (script_i == 0 || script[script_i - 1] != UIK_ESCAPE) {
         char name[64];
         snprintf(name, sizeof(name), "%s_%d", script_name, script_i);
         ui_present();
+        if (!strcmp(script_name, "drive_layout") && script_i == 4) {
+            const char *label = "Drive mode";
+#if EMUL_1541_PROC
+            const char *value = "1541 CPU";
+#else
+            const char *value = "DOS level";
+#endif
+            const int value_x = 136 - (int)strlen(value) * UI_FONT_W;
+#if EMUL_1541_PROC
+            const bool value_shown = true;
+#else
+            const bool value_shown = false;
+#endif
+            for (int y = 0; y < UI_FONT_H; ++y) {
+                for (int x = 19; x < 136; ++x) {
+                    bool ink = false;
+                    if (x >= 19 && x < 19 + (int)strlen(label) * UI_FONT_W) {
+                        const int pos = x - 19;
+                        ink = font6x8[(unsigned char)label[pos / UI_FONT_W] - 32][y] & (0x80 >> (pos % UI_FONT_W));
+                    } else if (value_shown && x >= value_x) {
+                        const int pos = x - value_x;
+                        ink = font6x8[(unsigned char)value[pos / UI_FONT_W] - 32][y] & (0x80 >> (pos % UI_FONT_W));
+                    }
+                    assert(fb[44 + y][x] == (ink ? U_WHITE : U_SEL));
+                }
+            }
+        }
         snapshot(name);
     }
     if (script_i >= script_n) return UIK_ESCAPE;
@@ -180,6 +231,23 @@ char ui_key_char(int usage) {
 static void run(const char *name, void (*window)(void), const int *keys, int n) {
     script = keys; script_n = n; script_i = 0; script_name = name;
     window();
+}
+
+static void welcome(const char *name, const char *notice, int key1, int key2,
+                    bool snapshots, bool launches, uint32_t duration) {
+    script_name = name;
+    welcome_mode = true;
+    welcome_snapshots = snapshots;
+    welcome_start = fake_ms;
+    welcome_keys[0] = key1;
+    welcome_keys[1] = key2;
+    welcome_key_i = welcome_shot_i = 0;
+    first_boot_ok = UINT32_MAX;
+    assert(ui_shell_welcome(notice) == launches);
+    assert(!ui_mode);
+    assert(fake_ms - welcome_start == duration);
+    assert(first_boot_ok != UINT32_MAX);
+    welcome_mode = false;
 }
 
 /* a fake C64 screen under the windows: the READY. screen */
@@ -201,26 +269,20 @@ int main(int argc, char **argv) {
     video_set_c64_palette(0);
     ui_gfx_init();
 
-    /* the welcome screen: ui_key(20) is polled; 3 s of fake time, then it ends */
-    {
-        static const int none[] = {0};
-        script = none; script_n = 0; script_i = 0; script_name = "welcome";
-        /* ui_shell_welcome snapshots on its first ui_key call (t = 0) */
-        fake_ms = 0;
-        /* one call of the welcome loop: make time pass inside ui_key */
-        extern bool ui_shell_welcome(const char *notice);
-        /* run with the cursor on, snapshot once, then let the clock run out */
-        ui_shell_welcome(NULL);
-    }
-    /* the welcome with an autostart countdown */
+    welcome("welcome", NULL, -1, -1, true, false, 8000);
+    assert(first_boot_ok >= 1500 && first_boot_ok <= 1520);
+    welcome("welcome_skip", NULL, 1000, -1, false, false, 1000);
     snprintf(ui_cfg.autostart, sizeof(ui_cfg.autostart), "/c64/games/Turrican II.d64");
-    {
-        static const int none[] = {0};
-        script = none; script_n = 0; script_i = 0; script_name = "welcome_autostart";
-        fake_ms = 0;
-        ui_shell_welcome(NULL);
-    }
+    welcome("welcome_autostart", NULL, -1, -1, true, true, 8000);
+    welcome("welcome_cancel", NULL, 1200, -1, true, false, 8000);
+    welcome("welcome_cancel_skip", NULL, 1000, 2000, false, false, 2000);
+    sd_card_ok = false;
+    welcome("welcome_no_sd", NULL, -1, -1, true, false, 8000);
+    sd_card_ok = true;
     ui_cfg.autostart[0] = 0;
+    fake_ms = UINT32_MAX - 4000;
+    welcome("welcome_clock_reset", "CLOCKS RESET: THE LAST START FAILED",
+            -1, -1, true, false, 8000);
 
     c64_screen();
     {
@@ -228,6 +290,18 @@ int main(int argc, char **argv) {
                                    UIK_DOWN, UIK_DOWN, UIK_DELETE, UIK_ESCAPE};
         run("files", ui_files_run, keys, (int)(sizeof(keys) / sizeof(keys[0])));
     }
+    {
+        static const int keys[] = {UIK_F11, UIK_DOWN};
+        run("files_f11", ui_files_run, keys, (int)(sizeof(keys) / sizeof(keys[0])));
+        assert(script_i == 1 && !ui_mode);
+    }
+    c64_mounted_disk[0] = 0;
+    c64_has_cartridge = false;
+    {
+        static const int keys[] = {UIK_DOWN, UIK_DOWN, UIK_DOWN, UIK_ENTER, UIK_ESCAPE, UIK_ESCAPE};
+        run("drive_layout", ui_menu_run, keys, (int)(sizeof(keys) / sizeof(keys[0])));
+    }
+    snprintf(c64_mounted_disk, sizeof(c64_mounted_disk), "/c64/games/Turrican II.d64");
     c64_screen();
     {
         static const int keys[] = {UIK_ENTER, UIK_DOWN, UIK_ESCAPE, UIK_DOWN, UIK_DOWN, UIK_DOWN, UIK_DOWN, UIK_ENTER,

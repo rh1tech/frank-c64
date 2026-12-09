@@ -1,5 +1,5 @@
 /*
- *  ui.h - the firmware UI: the welcome screen, the file browser (F10), the
+ *  ui.h - the firmware UI: the welcome screen, the file browser (F11), the
  *         settings window (F12), and what they are built from
  *
  *  FRANK C64 - Commodore 64 emulator for RP2350
@@ -8,14 +8,14 @@
  *
  *  The look is frank-idtech1's (a window with a title bar, a listview well,
  *  a gadget frame, a status line, EasyRequest-style confirmations) in the
- *  C64's own colours: the welcome screen is the machine's power-on screen,
- *  lettered in the character ROM; the windows are light blue on blue.
+ *  C64's own colours. The welcome has its own animated branding; the
+ *  windows are light blue on blue.
  *
  *  Everything draws straight into the VIC buffer's visible 320x240 window
  *  (video_row). The emulation is stopped while a window is open, so nothing
  *  else writes there; on close the VIC repaints from the next frame. The
  *  C64 uses palette entries 0..15; the UI owns 16..31, so a window never
- *  changes the colours of the picture around it.
+ *  changes the colours of the picture around it. The welcome uses 32..48.
  */
 #ifndef FRANK_UI_H
 #define FRANK_UI_H
@@ -155,7 +155,7 @@ bool ui_cfg_save(void);
 
 /* ---- ui_shell.c: the welcome screen ---- */
 
-/* The power-on screen with the board's facts, about three seconds (any key
+/* Animated welcome with the board's facts, about eight seconds (any key
  * cuts it short). With an autostart configured it counts down instead, and
  * returns true unless a key cancelled it. `notice`: a line in red, or NULL. */
 bool ui_shell_welcome(const char *notice);
@@ -164,7 +164,7 @@ void ui_notice(const char *title, const char *line1, const char *line2);
 /* a Yes/No request; true on Yes */
 bool ui_confirm(const char *title, const char *text);
 
-/* ---- ui_files.c: the file browser (F10) ---- */
+/* ---- ui_files.c: the file browser (F11) ---- */
 
 /* Opens over the stopped emulator; returns when closed. Loads or mounts
  * through c64_api.h. */

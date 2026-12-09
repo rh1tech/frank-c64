@@ -274,15 +274,6 @@ void MOS6502_1541::TriggerIECInterrupt()
 }
 
 
-void MOS6502_1541::EmulateVIACycle()
-{
-	++cycle_counter;
-
-	via1->EmulateCycle();
-	via2->EmulateCycle();
-}
-
-
 /*
  *  Read a byte from the CPU's address space
  */

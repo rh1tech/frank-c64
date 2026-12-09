@@ -52,7 +52,12 @@ public:
 
 #ifdef FRODO_SC
 	void EmulateCPUCycle();				// Emulate one clock cycle
-	void EmulateVIACycle();
+	__attribute__((always_inline)) inline void EmulateVIACycle()
+	{
+		++cycle_counter;
+		via1->EmulateCycleFast();
+		via2->EmulateCycleFast();
+	}
 #else
 	int EmulateLine(int cycles_left);	// Emulate until cycles_left underflows
 	void CountVIATimers(int cycles);

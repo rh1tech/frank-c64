@@ -46,6 +46,7 @@ jobs:
           echo "minor=$MINOR" >> "$GITHUB_OUTPUT"
           echo "version_dot=${MAJOR}.$(printf '%02d' $MINOR)" >> "$GITHUB_OUTPUT"
           echo "version_tag=v${MAJOR}.$(printf '%02d' $MINOR)" >> "$GITHUB_OUTPUT"
+          echo "version_file=${MAJOR}_$(printf '%02d' $MINOR)" >> "$GITHUB_OUTPUT"
 
           echo "Parsed version: ${MAJOR}.$(printf '%02d' $MINOR)"
 
@@ -71,7 +72,9 @@ jobs:
             `frank-c64-sid_<sl|sb>_<MHz>_<version>.uf2` (flash both halves at one clock).
 
             **Boards (frank-sdk targets):** M1, M2, NA/NB (FRANK Next rev A/B, with SL/SB),
-            FZ, FN, Z0, PC, TW, AF, OL.
+            FZ, FN, Z0, PC, AF, OL. TW is excluded because the SDK marks it unstable.
+
+            **Breaking change:** 2.00 supports RP2350 only; RP2040 is no longer supported.
 
             **Outputs:** HDMI; DVI (older DVI monitors, no HDMI sound); VGA on M1/M2/PC
             (`vga`: DispHSTX, `vgapio`: the PIO back-end); composite on M2.
@@ -79,10 +82,10 @@ jobs:
             **Clocks:** 504 MHz, and 378 MHz (252 where PIO HDMI needs it).
 
             ### How to flash
-            1. Hold BOOTSEL on your Pico 2 and plug in USB
-            2. Drag the `.uf2` file matching your board/video/audio to the RPI-RP2 drive
+            Use a UF2 flashing tool appropriate for your board and select the image
+            matching its board, output and clock.
           files: |
-            release/*.uf2
+            release/*_${{ steps.version.outputs.version_file }}.uf2
           draft: false
           prerelease: false
           generate_release_notes: true

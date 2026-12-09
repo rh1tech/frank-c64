@@ -60,6 +60,11 @@
 
 #include <format>
 
+/* See c64_core_sc.cpp; standalone builds keep an ordinary cycle entry. */
+#ifndef C64_HOT_INLINE
+#define C64_HOT_INLINE
+#endif
+
 
 /*
  *  6510 constructor: Initialize registers
@@ -671,13 +676,6 @@ C64_HOT_INLINE void MOS6510::EmulateCycle()
 #define CHECK_SO ;
 
 #include "CPU_emulcycle.h"
-
-/* FRANK C64: when the hot chips and the cycle loop are compiled as one
- * translation unit (src/rp2350/c64_core_sc.cpp) the per-cycle entry is
- * inlined into the loop; on its own, this is an ordinary function. */
-#ifndef C64_HOT_INLINE
-#define C64_HOT_INLINE
-#endif
 
 		// Extension opcode
 		case O_EXT:

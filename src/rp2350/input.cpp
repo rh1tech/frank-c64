@@ -20,7 +20,7 @@
  *  '=', Caps Lock SHIFT LOCK, F1..F8 the C64's. The arrow keys and R-Ctrl /
  *  R-Alt are a joystick (a setting), else CRSR keys.
  *
- *  Hotkeys: F9 swaps the joystick port, F10 the file browser, F11 RESTORE,
+ *  Hotkeys: F9 swaps the joystick port, F10 RESTORE, F11 the file browser,
  *  F12 the settings, Ctrl+Alt+Del resets the C64.
  */
 #include "input.h"
@@ -275,12 +275,12 @@ static void on_key(frank_key_t ev) {
         case 0x42:   /* F9: the joystick port */
             if (ev.down) S.joy_port = S.joy_port == 1 ? 2 : 1;
             return;
-        case 0x43:   /* F10: files */
+        case 0x43:   /* F10: RESTORE */
+            if (ev.down && !S.ui_mode) c64_nmi();
+            return;
+        case 0x44:   /* F11: files */
             if (ev.down && !S.ui_mode) S.files_request = true;
             else if (S.ui_mode) uq_put(ev.key, ev.down);
-            return;
-        case 0x44:   /* F11: RESTORE */
-            if (ev.down && !S.ui_mode) c64_nmi();
             return;
         case 0x45:   /* F12: settings */
             if (ev.down && !S.ui_mode) S.settings_request = true;

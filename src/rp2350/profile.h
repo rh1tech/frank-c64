@@ -60,7 +60,8 @@ typedef enum {
  */
 void prof_init(void);
 
-/* Whole-frame wall clock, excluding the main loop's frame pacing. */
+/* Whole-frame wall clock, excluding the main loop's frame pacing.
+ * Reports also track work-only p95/max and >20 ms frames, minus PROF_AUDIO. */
 void prof_frame_begin(void);
 void prof_frame_end(void);
 

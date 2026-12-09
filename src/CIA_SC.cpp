@@ -449,10 +449,11 @@ void MOS6526::emulate_timer(Timer & t, uint8_t & cr, bool input)
  *  Most CIA cycles are one of two kinds. Quiescent: both timers idle, the
  *  delay lines empty, no interrupt pending - EmulateCycle() would change
  *  nothing at all. Plain counting: a timer started on Phi2 in continuous
- *  mode, its count delay line full (0xff), one-shot line empty, no load
- *  pending and the count not about to reach zero - the only effect of the
- *  cycle is counter - 1. Either way the cycle's outcome is known in
- *  advance, and so is the outcome of every following cycle until the
+ *  mode (or one-shot before its end), its count delay line full (0xff),
+ *  one-shot line settled, no load pending and the count not about to reach
+ *  zero - the only effect of the cycle is counter - 1. Either way the
+ *  cycle's outcome is known in advance, and so is the outcome of every
+ *  following cycle until the
  *  count gets near zero or something outside the chip intervenes: the CPU
  *  reading or writing a register, the TOD tick (its alarm can raise an
  *  interrupt), the FLAG line, a state restore.
@@ -511,15 +512,15 @@ void MOS6526::plan_skip()
 	unsigned k = 0xffff;	// quiescent: until something happens
 
 	if (! ta.idle) {
-		if ((cra & 0x29) != 0x01 || ta.load_delay != 0 || ta.count_delay != 0xff
-		 || ta.oneshot_delay != 0 || ta.output || ta.counter < 3) {
+		if ((cra & 0x21) != 0x01 || ta.load_delay != 0 || ta.count_delay != 0xff
+		 || ta.oneshot_delay != ((cra & 8) ? 0xff : 0) || ta.output || ta.counter < 3) {
 			return;
 		}
 		k = ta.counter - 2;	// stop with the count at 2: the next cycle is still a plain one
 	}
 	if (! tb.idle) {
-		if ((crb & 0x69) != 0x01 || tb.load_delay != 0 || tb.count_delay != 0xff
-		 || tb.oneshot_delay != 0 || tb.output || tb.counter < 3) {
+		if ((crb & 0x61) != 0x01 || tb.load_delay != 0 || tb.count_delay != 0xff
+		 || tb.oneshot_delay != ((crb & 8) ? 0xff : 0) || tb.output || tb.counter < 3) {
 			return;
 		}
 		if (tb.counter - 2u < k) {

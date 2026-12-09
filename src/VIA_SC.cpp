@@ -37,6 +37,7 @@
 
 void MOS6522::Reset()
 {
+	skip_left = skip_planned = 0;
 	// Note: 6522 reset doesn't actually touch the timers nor the shift
 	// register, but we want to avoid undefined behavior.
 	pra = ddra = prb = ddrb = 0;
@@ -60,6 +61,7 @@ void MOS6522::Reset()
 
 void MOS6522::GetState(MOS6522State * s) const
 {
+	const_cast<MOS6522 *>(this)->catch_up();
 	s->pra = pra; s->ddra = ddra;
 	s->prb = prb; s->ddrb = ddrb;
 	s->t1c = t1c; s->t1l  = t1l;
@@ -83,6 +85,7 @@ void MOS6522::GetState(MOS6522State * s) const
 
 void MOS6522::SetState(const MOS6522State * s)
 {
+	skip_left = skip_planned = 0;
 	pra = s->pra; ddra = s->ddra;
 	prb = s->prb; ddrb = s->ddrb;
 	t1c = s->t1c; t1l  = s->t1l;
@@ -117,9 +120,54 @@ void MOS6522::clear_irq(uint8_t flag)
 // Trigger external CA1 interrupt
 void MOS6522::TriggerCA1Interrupt()
 {
+	catch_up();
 	if (pcr & 0x01) {		// CA1 positive edge (1541 gets inverted bus signals)
 		ifr |= 0x02;
 	}
+}
+
+
+/*
+ *  Skip settled counting cycles, stopping before either timer wraps.
+ *
+ *  Unlike a CIA, T1 always counts and reloads, even with its one-shot
+ *  interrupt blocked. T2 counts whenever its settled input is Phi2.
+ *  No delay line or IRQ output changes during the skip; register access
+ *  and CA1 materialise elapsed counts and cancel the remaining interval.
+ */
+
+void MOS6522::catch_up()
+{
+	if (skip_planned == 0) {
+		return;
+	}
+	unsigned k = skip_planned - skip_left;
+	skip_left = skip_planned = 0;
+	t1c -= k;
+	if ((acr & 0x20) == 0) {
+		t2c -= k;
+	}
+}
+
+void MOS6522::plan_skip()
+{
+	if ((t1_load_delay | t2_load_delay) != 0
+	 || t2_input_delay != ((acr & 0x20) ? 0 : 0xff)) {
+		return;
+	}
+	if (ifr & ier) {
+		if ((ifr & 0x80) == 0 || irq_delay != 0xff) {
+			return;
+		}
+	} else if (irq_delay != 0) {
+		return;
+	}
+
+	unsigned k = t1c;
+	if ((acr & 0x20) == 0 && t2c < k) {
+		k = t2c;
+	}
+	skip_left = skip_planned = k;
 }
 
 
@@ -129,6 +177,7 @@ void MOS6522::TriggerCA1Interrupt()
 
 void MOS6522::EmulateCycle()
 {
+	catch_up();
 	// Shift delay lines
 	t1_load_delay <<= 1;
 	t2_load_delay <<= 1;
@@ -183,4 +232,5 @@ void MOS6522::EmulateCycle()
 	} else {
 		the_cpu->ClearInterrupt(irq_type);
 	}
+	plan_skip();
 }

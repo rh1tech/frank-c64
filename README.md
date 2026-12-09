@@ -28,7 +28,7 @@ link) is frank-sdk's: `frank-sdk/docs/boards/<board>.md` has each one's pins.
 | `FN`§ | FRANK Nano | HDMI, DVI | HDMI | PIO-USB | line | core 1 |
 | `Z0` | Waveshare RP2350-PiZero | HDMI (PIO), DVI | PCM5122 HAT, I2S module, PWM, HDMI | USB / PIO-USB, PS/2, NES | line | core 1 |
 | `PC`§ | Olimex PICO-PC + Pico 2 | HDMI, DVI, VGA | PWM, HDMI | USB, PS/2, NES | line | core 1 |
-| `TW` | UKTailwind Pico Computer 3 (unstable in frank-sdk) | HDMI, DVI | PCM5102A, HDMI | USB, PS/2, NES | line | core 1 |
+| `TW` | UKTailwind Pico Computer 3 (unstable in frank-sdk; not in release builds) | HDMI, DVI | PCM5102A, HDMI | USB, PS/2, NES | line | core 1 |
 | `OL`§ | Olimex RP2350pc | HDMI, DVI | ES8311, HDMI | USB | line | core 1 |
 | `AF`§ | Adafruit Fruit Jam | HDMI, DVI | TLV320, HDMI | PIO-USB | line | core 1 |
 
@@ -42,7 +42,7 @@ supported any more: frank-sdk is RP2350 only.
 
 ### Welcome screen
 The machine's power-on screen, about this board: clocks, outputs, where the
-SID renders, the keys. Three seconds, or any key.
+SID renders, the keys. Eight seconds, or any key.
 
 ![Welcome](screenshots/screen1.png)
 
@@ -106,9 +106,26 @@ FAT32 or exFAT. Disk images and programs go in `/c64` (any directory works:
 the file browser remembers where it was). D64, G64 and D81 disk images, PRG
 files and CRT cartridges (EasyFlash included).
 
+The USB-console build can copy an image without removing the card:
+
+```sh
+python3 tools/upload.py --port /dev/cu.usbmodemXXXX game.d64 /c64/game.d64
+```
+
+Requires `pyserial`. Uploads pause emulation, refuse existing destinations,
+and verify CRC32 by reading the SD file back before renaming the partial
+file. Transfers are limited to 16 MiB and two minutes, with a five-second
+receive timeout. Load the uploaded image through F11 or `~C load /c64/game.d64~`.
+
 The settings live in `frank-c64.ini` at the card's root, written by the
 settings window: the sound output and volume, the SID model, the palette,
 the joystick port, the CPU and PSRAM clocks, a file to load at boot.
+
+## Welcome screen
+
+The animated FRANK C64 splash shows the board, memory, sound and video
+outputs for eight seconds. Any key skips to BASIC. With a configured
+autostart, the first key cancels it; another skips the remaining countdown.
 
 ## Keys
 
@@ -135,8 +152,8 @@ C64: A S D F G H J K L : ;            C64: Z X C V B N M , . /
 | Key | Function |
 |---|---|
 | F9 | swap the joystick port (1/2) |
-| F10, or Select+Start on a pad | the file browser |
-| F11 | RESTORE (NMI) |
+| F10 | RESTORE (NMI) |
+| F11, or Select+Start on a pad | the file browser |
 | F12 | the settings |
 | Ctrl+Alt+Del | reset the C64 |
 | cursor keys, right Ctrl / right Alt | joystick (a setting: off, they are the CRSR keys) |
@@ -144,12 +161,12 @@ C64: A S D F G H J K L : ;            C64: Z X C V B N M , . /
 USB and NES/SNES pads are joysticks; the first pad and the cursor keys drive
 the port chosen with F9 (port 2 by default), the second pad the other.
 
-### The file browser (F10)
+### The file browser (F11)
 
 Enter opens a directory or loads a file (a PRG runs, a disk is mounted and
 `LOAD"*",8,1` typed, a cartridge is inserted and the machine reset); M
 mounts a disk without loading; Backspace goes up; Delete deletes, after a
-request; Esc closes.
+request; Esc or F11 closes.
 
 ### The settings (F12)
 
@@ -163,7 +180,7 @@ by itself.
 
 frank-sdk's protocol on the USB CDC port: `~BOOT~` reboots into BOOTSEL,
 `~C help~` lists the commands. The emulator's own: `load PATH`, `mount PATH`,
-`type TEXT` (into the keyboard buffer), `key f10 down*3 enter` (keystrokes,
+`type TEXT` (into the keyboard buffer), `key f11 down*3 enter` (keystrokes,
 through the keyboard's own path: the UI and the C64 alike), `reset`, `stat`,
 `sid`, `files`, `audio`. `tools/keys.py` drives a session from the bench and
 grabs frames of the picture through the capture stick.

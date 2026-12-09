@@ -39,6 +39,14 @@ public:
 
 #ifdef FRODO_SC
 	void EmulateCycle();			// Emulate one clock cycle
+	__attribute__((always_inline)) inline void EmulateCycleFast()
+	{
+		if (skip_left) {
+			--skip_left;
+		} else {
+			EmulateCycle();
+		}
+	}
 #else
 	void CountTimers(int cycles);	// Emulate timers
 #endif
@@ -89,6 +97,11 @@ private:
 	bool t2_irq_blocked;
 
 #ifdef FRODO_SC
+	void catch_up();
+	void plan_skip();
+	uint16_t skip_left = 0;
+	uint16_t skip_planned = 0;
+
 	uint8_t t1_load_delay;	// Delay line for T1 reload
 	uint8_t t2_load_delay;	// Delay line for T2 reload
 	uint8_t t2_input_delay;	// Delay line for T2 counter input
@@ -130,6 +143,9 @@ struct MOS6522State {
 
 inline uint8_t MOS6522::ReadRegister(uint16_t adr)
 {
+#ifdef FRODO_SC
+	catch_up();
+#endif
 	switch (adr & 0xf) {
 		case 0:
 			clear_irq(0x10);	// Clear CB1 interrupt
@@ -179,6 +195,9 @@ inline uint8_t MOS6522::ReadRegister(uint16_t adr)
 
 inline void MOS6522::WriteRegister(uint16_t adr, uint8_t byte)
 {
+#ifdef FRODO_SC
+	catch_up();
+#endif
 	switch (adr & 0xf) {
 		case 0:
 			prb = byte;

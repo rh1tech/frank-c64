@@ -2,7 +2,7 @@
 #
 # release.sh - build the release images of frank-c64: ./release.sh [A.BB]
 #
-# Every frank-sdk board with a picture (M1 M2 NA NB FZ FN Z0 PC TW AF OL),
+# Every stable frank-sdk board with a picture (M1 M2 NA NB FZ FN Z0 PC AF OL),
 # each output it has (HDMI; DVI, the same port for older DVI monitors, no
 # HDMI sound; VGA on M1/M2/PC, both back-ends on M2/PC; composite on M2),
 # overclocked and not, USB as the keyboard/gamepad host; and the SID slave
@@ -88,20 +88,22 @@ VERSION="${MAJOR}_$(printf '%02d' $MINOR)"
 VERSION_DOT="${MAJOR}.$(printf '%02d' $MINOR)"
 echo ""
 echo -e "${GREEN}Building release version: ${VERSION_DOT}${NC}"
-echo "$MAJOR $MINOR" > "$VERSION_FILE"
+if [[ "$(cat "$VERSION_FILE")" != "$MAJOR $MINOR" ]]; then
+    echo "$MAJOR $MINOR" > "$VERSION_FILE"
+fi
 
 RELEASE_DIR="$SCRIPT_DIR/release"
 mkdir -p "$RELEASE_DIR"
 
 # Build configurations: "BOARD OUTPUT OVERCLOCK [BACKEND]". OVERCLOCK ON:
-# 504 MHz (TW 378); OFF: 378 MHz (252 where PIO HDMI or TW). Composite runs
+# 504 MHz; OFF: 378 MHz (252 where PIO HDMI requires it). Composite runs
 # at 504 MHz only. VGA: hstx (DispHSTX, GPIO12-19) and pio (any pins). DVI
-# (frank-sdk's murm back-end): 504 or 252 MHz, TW 378 or 252. The Next's
+# (frank-sdk's murm back-end): 504 or 252 MHz. The Next's
 # slave (SL for rev A, SB for rev B) at both clocks its master comes in.
 CONFIGS=()
 for oc in ON OFF; do
-    for b in M1 M2 NA NB FZ FN Z0 PC TW AF OL; do CONFIGS+=("$b hdmi $oc"); done
-    for b in M1 M2 NA NB FZ FN Z0 PC TW AF OL; do CONFIGS+=("$b dvi $oc"); done
+    for b in M1 M2 NA NB FZ FN Z0 PC AF OL; do CONFIGS+=("$b hdmi $oc"); done
+    for b in M1 M2 NA NB FZ FN Z0 PC AF OL; do CONFIGS+=("$b dvi $oc"); done
     CONFIGS+=("M2 vga $oc hstx" "M2 vga $oc pio" "PC vga $oc hstx" "PC vga $oc pio" "M1 vga $oc pio")
     CONFIGS+=("SL sid $oc" "SB sid $oc")
 done
@@ -132,20 +134,21 @@ for config in "${CONFIGS[@]}"; do
         EXTRA=(-DFRANK_HDMI_BACKEND=murm)
     fi
     [[ "$OUT" == sid ]] && VIDEO_OUT=hdmi   # the slave has no picture; the option is ignored
-    [[ "$BOARD" == TW ]] && EXTRA+=(-DFRANK_ALLOW_UNSTABLE=ON)
-
     echo ""
     echo -e "${CYAN}[$BUILD_COUNT/$TOTAL_BUILDS] $BOARD $OUT overclock=$OC $BACKEND${NC}"
 
     CLK=(-DC64_OVERCLOCK="$OC")
     [[ "$OC" =~ ^[0-9]+$ ]] && CLK=(-DC64_OVERCLOCK=OFF -DC64_MHZ="$OC")
-    rm -rf build/release
-    HID=hid
-    [[ "$OUT" == sid ]] && HID=""
-    if cmake -S . -B build/release -G Ninja -DFRANK_BOARD="$BOARD" -DFRANK_VIDEO_OUT="$VIDEO_OUT" "${CLK[@]}" \
-            "${EXTRA[@]}" -DCMAKE_BUILD_TYPE=Release > /dev/null 2>&1 && cmake --build build/release -j8 > /dev/null 2>&1; then
-        # build/release/<board>_frank-c64_<output>_<MHz>.uf2 -> frank-c64_<board>_<output>_<MHz>_<version>.uf2
-        UF2=$(ls build/release/*_frank-c64*.uf2 | head -1)
+    HID=(hid)
+    [[ "$OUT" == sid ]] && HID=()
+    if BUILD_OUTPUT=$(./build.sh "$BOARD" "${HID[@]}" -DFRANK_VIDEO_OUT="$VIDEO_OUT" "${CLK[@]}" "${EXTRA[@]}" 2>&1); then
+        UF2=$(printf '%s\n' "$BUILD_OUTPUT" | sed -n 's/^\(build\/.*\.uf2\): text .*/\1/p' | tail -1)
+        if [[ -z "$UF2" || ! -f "$UF2" ]]; then
+            echo -e "  ${RED}✗ Build did not produce an identifiable UF2${NC}"
+            printf '%s\n' "$BUILD_OUTPUT"
+            FAILED=$((FAILED + 1))
+            continue
+        fi
         NAME=$(basename "$UF2" .uf2)
         if [[ "$OUT" == sid ]]; then
             OUTPUT_NAME="frank-c64-sid_${NAME/_frank-c64-sid_/_}_${VERSION}.uf2"
@@ -156,11 +159,10 @@ for config in "${CONFIGS[@]}"; do
         echo -e "  ${GREEN}✓ Success${NC} → release/$OUTPUT_NAME"
     else
         echo -e "  ${RED}✗ Build failed${NC}"
+        printf '%s\n' "$BUILD_OUTPUT"
         FAILED=$((FAILED + 1))
     fi
 done
-
-rm -rf build/release
 
 echo ""
 echo "━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━"
@@ -174,3 +176,4 @@ echo "Release files in: $RELEASE_DIR/"
 ls -la "$RELEASE_DIR"/frank-c64*_${VERSION}.uf2 2>/dev/null | awk '{print "  " $NF " (" $5 " bytes)"}'
 echo ""
 echo -e "Version: ${CYAN}${VERSION_DOT}${NC}"
+[[ $FAILED -eq 0 ]] || exit 1

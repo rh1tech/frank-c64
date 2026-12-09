@@ -47,6 +47,14 @@ static uint32_t frame_total;            /* summed frame cycles this sec  */
 static uint32_t frame_worst;            /* worst single frame this sec   */
 static uint32_t frame_count;
 
+/* Work-only distribution: 100 us bins, with >=40 ms in the final bin. */
+#define WORK_BIN_US 100u
+#define WORK_BINS 401u
+static uint32_t work_hist[WORK_BINS];
+static uint32_t frame_audio_mark;
+static uint32_t work_worst;
+static uint32_t work_late;
+
 static uint32_t last_report_us;
 
 /* Rendered once per report and redrawn every frame by prof_overlay(),
@@ -86,6 +94,7 @@ void prof_init(void)
 
 void prof_frame_begin(void)
 {
+    frame_audio_mark = prof_acc[PROF_AUDIO];
     frame_mark = prof_cycles();
 }
 
@@ -98,6 +107,19 @@ void prof_frame_end(void)
 
     if (elapsed > frame_worst) {
         frame_worst = elapsed;
+    }
+
+    uint32_t work = elapsed - (prof_acc[PROF_AUDIO] - frame_audio_mark);
+    uint32_t bin = work / (cycles_per_us * WORK_BIN_US);
+    if (bin >= WORK_BINS) {
+        bin = WORK_BINS - 1;
+    }
+    work_hist[bin]++;
+    if (work > work_worst) {
+        work_worst = work;
+    }
+    if (work > cycles_per_us * 20000u) {
+        work_late++;
     }
 }
 
@@ -152,8 +174,17 @@ void prof_report(void)
     /* fps to one decimal without dragging in float printf. */
     uint32_t fps_x10 = (uint32_t)(((uint64_t)n * 10000000u) / span);
 
+    uint32_t rank = n - n / 20u;  /* nearest-rank p95 */
+    uint32_t p95_bin = 0;
+    while (p95_bin < WORK_BINS - 1 && rank > work_hist[p95_bin]) {
+        rank -= work_hist[p95_bin++];
+    }
+    bool p95_overflow = p95_bin == WORK_BINS - 1;
+    uint32_t p95_us = (p95_bin + (p95_overflow ? 0u : 1u)) * WORK_BIN_US;
+
     printf("[prof] %lu.%lufps emu %luus frame %luus (worst %lu) | "
-           "vic %lu cpu %lu sid %lu cia %lu d1541 %lu in %lu aud(wait) %lu other %lu\n",
+           "vic %lu cpu %lu sid %lu cia %lu d1541 %lu in %lu aud(wait) %lu other %lu | "
+           "work p95%s%luus max %luus >20ms %lu/%lu\n",
            (unsigned long)(fps_x10 / 10), (unsigned long)(fps_x10 % 10),
            (unsigned long)emu_us,
            (unsigned long)frame_us, (unsigned long)worst_us,
@@ -164,7 +195,12 @@ void prof_report(void)
            (unsigned long)part_us[PROF_1541],
            (unsigned long)part_us[PROF_INPUT],
            (unsigned long)part_us[PROF_AUDIO],
-           (unsigned long)other_us);
+           (unsigned long)other_us,
+           p95_overflow ? ">=" : "<",
+           (unsigned long)p95_us,
+           (unsigned long)to_us(work_worst),
+           (unsigned long)work_late,
+           (unsigned long)n);
 
     snprintf(overlay_l0, sizeof(overlay_l0),
              "%lu.%luFPS EMU %lu.%luMS WAIT %lu.%luMS",
@@ -186,6 +222,8 @@ void prof_report(void)
     frame_total = 0;
     frame_worst = 0;
     frame_count = 0;
+    memset(work_hist, 0, sizeof(work_hist));
+    work_worst = work_late = 0;
 }
 
 void prof_overlay(void)

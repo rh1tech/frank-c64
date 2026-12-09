@@ -1,5 +1,7 @@
 # Measured performance
 
+Next steps for single-RP operation: [performance plan](PERFORMANCE_PLAN.md).
+
 > The figures below were taken before the move onto frank-sdk (December
 > 2026): the same emulation core, but the built-in drivers, the SID on the
 > Next's slave only, and `cmake -DPROFILE=ON -DBOARD_VARIANT=C2`. Today's
@@ -81,16 +83,265 @@ skip check 2%, the VIC's switch, tail and sprite look-up 1% each, the
 6510's state switch 1%; the rest is the pacing wait. Half the frame is
 free at 504 MHz.
 
-The 1541's own 6502 (`C64_EMUL_1541_PROC`) does not fit in it yet: 10.3 ms
+Before VIA skipping, the 1541's own 6502 (`C64_EMUL_1541_PROC`) did not fit: 10.3 ms
 at the prompt, where the drive idles, 22 ms (45 fps) while Turrican II
 loads through it, with the drive's CPU and its two VIAs stepped every
-cycle. The VIAs are the CIAs' story again - most cycles nothing happens -
-and that skip has not been written.
+cycle. The VIA skip below now brings that loading phase within budget.
 
 Two things core 1 taught on the way: a core 1 spinning on its flags cost
 core 0 0.8 ms a frame (it sleeps with `wfe` between the video interrupts
 now), and a core 1 rendering the cycle-exact SID for 8 ms of the frame
 costs 0.2-0.3 ms. The SRAM is shared.
+
+## Processor-level 1541: 22.2 ms to 15.0 ms while loading
+
+M2, 504 MHz, accurate mode, cycle-exact SID on core 1, the completed-line
+copy retained. Builds use:
+
+```sh
+./build.sh M2 -DC64_ACCURATE=ON -DC64_PROFILE=ON \
+    -DC64_SID_CYCLE_EXACT=ON -DC64_EMUL_1541_PROC=ON
+```
+
+| Workload | Before VIA skip | After VIA skip |
+|---|---|---|
+| BASIC, drive CPU enabled but idle | 10.45 ms | 10.53 ms |
+| Turrican II, sustained serial loading | 22.0-22.3 ms, about 45 fps | 16.5-16.75 ms, about 50 fps |
+| Turrican II crack intro after the load and `RUN` | not re-measured | 10.8 ms, about 50 fps |
+| BASIC, drive CPU disabled (control) | 10.47 ms | 10.53 ms |
+
+This saves about **5.6 ms / 25% of total loading-frame work**. A
+17-second steady-loading window covered 859 frames: weighted mean
+16.616 ms, work p95 below 17.3 ms, maximum 17.246 ms, and no work frames
+over 20 ms. Percentiles are 100 us histogram bounds, not exact values.
+Mounting and startup are outside this steady window.
+
+The PC sampler had the VIAs at 25.6% and their cycle wrapper at 2.7%
+before the change; the VIA cycle was around 1% afterwards. These are
+whole-timeline sample shares (the faster build includes pacing waits),
+not directly comparable work-only percentages. GCR did not emerge as a
+material hotspot in the measured sustained-loading windows, so there is
+no speculative GCR rewrite or second-interpreter unity build.
+
+### VIA skipping is not the CIA's timer model
+
+`MOS6522::EmulateCycleFast()` counts down a planned interval. The slow
+cycle plans another only when load/input/IRQ delay lines are settled,
+neither timer will wrap, and IRQ output will not change. `catch_up()`
+subtracts elapsed cycles before a register access, CA1 edge or state
+capture; reset/restore discard old skip bookkeeping. T1 still counts and
+reloads with its one-shot interrupt blocked, and T2 still counts in
+timed mode after its interrupt is blocked. Neither is treated as an
+idle CIA timer. Drive cycle timestamps and CPU/IEC interleaving remain
+unchanged.
+
+The production fast entry is compared against the original per-cycle
+path in `tests/via_skip_test.cpp`: counter boundaries, delay/reload
+behaviour, timer modes, CA1, register side effects, two simultaneous VIA
+IRQs and seeded random reset/restore sequences. IRQ and wake-up
+observations are checked each cycle, including during skipped intervals.
+
+### Faster frames also exposed the SID catch-up timeout
+
+After a mount, the audio clock legitimately requests up to two frames of
+catch-up samples. The previous core-1 render can then outlive the next
+fast emulation frame. The old 4 ms handoff timeout lost one exchange in
+the faster build (reproduced in a normal, non-profiled image), but not in
+the original 22 ms baseline. `sid_core1.c` now allows a bounded 20 ms
+wait; pacing, event timestamps and SID quality are unchanged. The same
+normal-build mount sequence then reports zero SID failures, audio
+starvation exits and pacing timeouts. `tests/sid_core1_test.c` covers
+both a valid late completion and a genuinely stuck worker.
+
+### The next hotspot was a one-shot CIA timer
+
+The first qualification run still found a brief Sam's Journey transition
+at 22.6 ms. Sampling that exact window put CIA cycle, skip planning and
+timer work at 19.5%, 8.7% and 5.9% of samples, with VIAs at only 1.1%.
+Temporary state diagnostics found CRA=$01, CRB=$09: both timers counting
+Phi2, but timer B in one-shot mode, with its one-shot delay line settled
+at $ff. The old CIA skip admitted continuous timers only.
+
+A one-shot timer has the same arithmetic-only cycles before underflow.
+The skip now accepts its saturated one-shot delay line instead of
+requiring zero, still stopping with the count at 2; expiration, reload,
+stop and IRQ timing remain on the original cycle path. The differential
+test in `tests/cia_skip_test.cpp` covers both timers, continuous/one-shot
+modes, other TB inputs, timer boundaries, register/FLAG/TOD interactions,
+and reset/restore, checking state and IRQ edges against unskipped cycles.
+
+Replaying the same transition with this extension gives about
+**14.6 ms**, rather than 22.6 ms. The recorded six-second window has
+304 frames, work p95 below 15.4 ms, maximum 15.367 ms and no work frames
+over 20 ms. SID exchanges report zero failures through the initial mount
+and custom-loader transition. Temporary diagnostics are removed.
+
+The same CIA extension also helps Turrican's serial loading: a final
+ten-second steady window covers 506 frames with weighted mean
+**15.036 ms**, work p95 below 15.4 ms, maximum 15.473 ms and no work
+frames over 20 ms. Together the VIA and CIA changes save about
+**7.2 ms / 32%** against the original 22.2 ms loading baseline, at
+about 50 fps rather than 45.
+
+### Actual gameplay with HDMI audio
+
+Prince of Persia EasyFlash was played through the first dungeon rooms
+to the guard room, not measured at its title, loader or transition alone.
+Injected joystick input moved the player; captures at approximately
+3, 7, 11, 15 and 18 seconds show the player progressing through the rooms
+and still alive. An earlier longer attempt included death/title screens
+and is excluded from these gameplay figures.
+
+M2 at 504 MHz, accurate mode, cycle-exact SID on core 1, HDMI video
+**and audio**, processor-level 1541 enabled but idle (this is a cartridge
+game). Mounting a D64 before loading the CRT enables the runtime drive
+preference; merely building with `C64_EMUL_1541_PROC=ON` does not enable
+it for a cartridge-only boot.
+
+| Gameplay window | Result |
+|---|---|
+| 20 profiler reports, approximately 20 seconds | 1011 frames |
+| Frame rate | 49.9-50.1 fps |
+| Weighted mean core-0 work, excluding pacing | 10.859 ms |
+| Largest per-report work p95 upper bound | <12.5 ms |
+| Maximum work | 12.555 ms |
+| Work frames over 20 ms | 0 / 1011 |
+| SID exchange failures / starvation exits / pacing timeouts | 0 / 0 / 0 |
+| Video late IRQs / empty FIFO / resyncs | 0 / 0 / 0 |
+
+The board had been routing sound to I2S, so HDMI capture was silent.
+Selecting `audio hdmi` and restarting routes it to the capture too;
+the game's title music then measures RMS 2280 instead of zero.
+This confirms sound at the HDMI output, not merely successful SID jobs.
+The HDMI setting is saved. The capture stick's pitch is not a reliable
+sample-rate measurement (see frank-sdk's capture-audio gotcha).
+
+Wait for `C64 running` or a nonzero emulated-frame count before issuing
+mount/load commands after a board restart. An early mount during startup
+faulted in `IEC::NewPrefs`; the successful replay waits for initialization.
+This is separate from the measured gameplay window.
+
+This qualifies these opening rooms, not later combat, worst-case sprite
+loads, digi playback or simultaneous active disk loading.
+
+### Ghostbusters gameplay
+
+The supplied 1984 disk image was uploaded to SD over the console with
+readback CRC32 `ff072043`, then loaded through the processor-level 1541.
+The original game uses joystick port 1. Its franchise/equipment setup,
+city routing and driving work; HDMI capture confirms the theme audio.
+
+A separate live ghost-catching window, with the player positioning the
+characters and trap while the ghost moves, covers 609 frames in 12 reports:
+about **11.8 ms** mean work, per-report p95 below 11.9 ms, maximum
+11.933 ms, 49.9-50.0 fps and no work frames over 20 ms. SID failures,
+audio starvation/timeouts and video late IRQ/FIFO/resync counters are zero.
+This is gameplay, not the title or shop; it does not establish worst-case
+beam effects or a completed game.
+
+### VGA compatibility check
+
+The M2 VGA/HSTX build at 504 MHz was checked through the USB Video
+capture on 2026-12-09, with the accurate core, cycle-exact SID on core 1
+and profiling disabled. BASIC, the settings window and Prince of Persia's
+opening dungeon render correctly; joystick input moves the player.
+Console reports during gameplay show 49-50 fps, zero audio starvation
+exits/timeouts and zero SID failures/recoveries. The VGA late-IRQ count
+was already 1 and did not increase during a separate ten-second check.
+This is a short compatibility check, not a worst-case timing measurement.
+Processor-level drive support was compiled in but inactive for this
+cartridge-only boot.
+
+The previously saved `audio hdmi` setting must not be used for this VGA
+build: the SDK accepts it even though VGA does not drain HDMI audio.
+The result was about 19 fps and a pacing timeout every frame. Saving
+`audio auto` and restarting selects I2S on this board and restores full
+emulation speed. VGA carries no sound; audible analog output was not
+verified through the video capture.
+
+Allow at least 15 seconds for the capture to lock after switching to VGA.
+Its `video frames` counter is sampled in the SDK's idle loop and can miss
+vertical blanks during SID rendering; it is not a measured scan-out rate.
+
+### Composite compatibility check
+
+The same M2 configuration was built with `FRANK_VIDEO_OUT=composite`
+and checked through USB Video on 2026-12-09. The SDK's default is NTSC
+output (about 60 fields per second); the emulated PAL C64 still runs
+at 49-50 fps. BASIC, the settings window and live Prince of Persia
+gameplay are visible, with joystick input moving the player.
+SID failures/recoveries and audio starvation exits/timeouts remained
+zero during the short gameplay check. Audio remains Auto/I2S; audible
+analog sound was not independently verified.
+
+The captured picture is noticeably darker and softer than the VGA
+capture, with colour fringing on fine text. This confirms functional
+composite output, not calibrated signal levels or acceptable picture
+quality on every display. No PAL-output comparison or electrical
+measurement was made. This backend does not expose the HDMI/VGA
+late-IRQ diagnostics, so no zero-late-IRQ claim is made.
+
+### Z0 PIO HDMI compatibility check
+
+The Waveshare RP2350-PiZero (`Z0`, bench `Z0P2`) was built and flashed
+on 2026-12-09 with accurate emulation, cycle-exact SID on core 1,
+processor-level drive support compiled in and profiling disabled.
+The SDK selects PIO HDMI for its GPIO32-39 output, with CPU at 504 MHz
+and PSRAM at 126 MHz. The animated welcome, BASIC, SD access, USB
+keyboard detection and settings screen work.
+
+Prince of Persia's opening dungeon accepts joystick movement. Console
+samples show 50 fps during the short gameplay check, with no SID
+failures/recoveries or audio starvation exits/timeouts. The drive CPU
+remains inactive for this cartridge-only boot. After saving `audio hdmi`
+and restarting, captured intro music measures RMS 2983; a silent
+cartridge-menu sample measured only 128 and is not counted as music.
+
+This establishes a working accurate-core build on PIO HDMI, not full
+Z0 qualification or worst-case frame-time measurements. Its default
+core selection is unchanged.
+
+### OL HDMI compatibility check
+
+The Olimex RP2350pc (`OL`, bench `OLIMEX`) was built and flashed on
+2026-12-09 with accurate emulation, cycle-exact SID on core 1,
+processor-level drive support compiled in and profiling disabled.
+At 504 MHz, the welcome, BASIC, SD access and settings screen work.
+Prince of Persia's opening dungeon accepts console-injected joystick
+movement and reports 50 fps during a short gameplay check. HDMI intro
+audio measured RMS 2279; SID failures/recoveries, audio starvation
+exits/timeouts, and HDMI late IRQs/FIFO-empty events/resyncs were zero.
+
+The USB-console bench build does not enable the board's native USB
+keyboard host, which was not tested. Processor-level drive emulation
+was inactive for this cartridge-only boot; this is a compatibility
+check rather than worst-case performance or full board qualification.
+
+### Qualification and default policy
+
+Turrican II completes its processor-level load and reaches its animated
+crack intro. Sam's Journey passes the trainer, loads its own intro and
+save-game menu, and reaches `PLEASE INSERT DISK 2`. Prince of Persia's
+EasyFlash image reaches its menu and runs beyond the stable-raster IRQ
+slide. Accurate unity/non-unity, Lite and HID configurations build. The
+standalone 6510 build also needed its existing `C64_HOT_INLINE` fallback
+moved before its use, rather than inside the interpreter body.
+
+The final normal (non-profiled) image also runs the loading and EasyFlash
+paths with zero SID exchange failures, starvation exits or pacing
+timeouts. Its jiffy clock advances 726 ticks over about 12.14 wall-clock
+seconds (about 60 Hz), and captured frames show the picture progressing.
+
+The profiler now prints work-only p95/max and the number of frames over
+20 ms, in addition to its existing totals; `PROF_AUDIO` is subtracted
+before collecting the distribution. A simulated-counter host test checks
+that waits, counter wrap and report-window reset do not distort it.
+
+The measured M2 loading windows now fit, including the formerly slow
+Sam's Journey transition. Broader SID digi/sprite workloads and full
+board/backend coverage remain unqualified, so `C64_EMUL_1541_PROC`
+stays **OFF by default**.
+The remaining work is tracked in [the plan](PERFORMANCE_PLAN.md).
 
 
 Numbers from the on-screen profiler (`cmake -DPROFILE=ON`), read off the

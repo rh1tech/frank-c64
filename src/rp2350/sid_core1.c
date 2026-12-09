@@ -136,13 +136,13 @@ uint32_t sid_offload_frame(const link_event_t *events, uint32_t count, uint32_t 
     if (count > LINK_MAX_EVENTS) count = LINK_MAX_EVENTS;
     if (want > LINK_MAX_SAMPLES) want = LINK_MAX_SAMPLES;
 
-    /* The previous render should be long done: core 1 had the whole frame.
-     * A render still running means core 1 is overloaded (SID_CYCLE_EXACT
-     * at a low clock, or a request far over a frame): give it a little,
-     * then count the frame lost rather than stall the picture. */
+    /* A mount or UI pause can ask for two frames of catch-up audio. With
+     * the faster emulation loop that render may still be running here:
+     * allow one PAL frame to finish it, rather than dropping this frame's
+     * writes after 4 ms. A stuck renderer must still time out. */
     const uint32_t t0 = time_us_32();
     while (job_pending) {
-        if (time_us_32() - t0 > 4000) {
+        if (time_us_32() - t0 > 20000) {
             sid_offload_failures++;
             return 0;
         }
