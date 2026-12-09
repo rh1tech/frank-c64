@@ -34,7 +34,7 @@
 #ifndef RAM_PLACEMENT_H
 #define RAM_PLACEMENT_H
 
-#include "pico/platform.h"
+#include "pico.h"
 
 /*
  * SRAM_HOT_PATH is the A/B switch. It gates the data placement as well

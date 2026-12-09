@@ -1,390 +1,343 @@
-# == DO NOT EDIT THE FOLLOWING LINES for the Raspberry Pi Pico VS Code Extension to work ==
-if(WIN32)
-    set(USERHOME $ENV{USERPROFILE})
-else()
-    set(USERHOME $ENV{HOME})
-endif()
-set(sdkVersion 2.2.0)
-set(toolchainVersion 14_2_Rel1)
-set(picotoolVersion 2.2.0)
-set(picoVscode ${USERHOME}/.pico-sdk/cmake/pico-vscode.cmake)
-if (EXISTS ${picoVscode})
-    include(${picoVscode})
-endif()
-# ====================================================================================
-cmake_minimum_required(VERSION 3.13)
-
-# Build name
-set(BUILD_NAME "frank-c64")
-
-# Firmware version string (set by release.sh or manually)
-set(FIRMWARE_VERSION "v1.05" CACHE STRING "Firmware version string")
-
-# Set board to Pico 2 (RP2350)
-set(PICO_BOARD pico2 CACHE STRING "Board type")
-
-# Board configuration variant (M1, M2, C2, PC or Z0)
-set(BOARD_VARIANT "M1" CACHE STRING "Board variant: M1, M2, C2, PC or Z0")
-
-# FRANK Core 2: dual RP2350. This tree builds the master (U3, RP2350B);
-# slave/ builds the other half. Both must be flashed.
 #
-# The stock pico2 board definition declares PICO_RP2350A 1, which caps
-# NUM_BANK0_GPIOS at 30 and switches off PIO's movable GPIO window. The
-# master drives the link on GPIO20..43, the WS2812 on GPIO46 and PSRAM CS
-# on GPIO47, so it needs the B-package definition or those pins silently
-# alias down into the 0..29 range — a link that looks wired and reads
-# garbage.
-if(BOARD_VARIANT STREQUAL "C2")
-    set(PICO_BOARD_HEADER_DIRS ${CMAKE_CURRENT_LIST_DIR}/boards CACHE PATH "" FORCE)
-    set(PICO_BOARD "frank_core2_master" CACHE STRING "Board type" FORCE)
+# frank-c64 — Commodore 64 emulator (Frodo 4) for RP2350, on frank-sdk
+#
+# Copyright (c) 2024-2026 Mikhail Matveev <xtreme@rh1.tech>
+# SPDX-License-Identifier: GPL-2.0-or-later
+#
+# ./build.sh [BOARD] [cmake options]
+#
+# The boards are frank-sdk's with a picture (M1 M2 NA NB FZ FN Z0 PC TW AF OL;
+# TW is unstable in frank-sdk, -DFRANK_ALLOW_UNSTABLE=ON to build it), and
+# the slave half of FRANK Next (SL, SB), which renders the SID. The board
+# code (clocks, PSRAM, the console, recovery, video, sound, the microSD,
+# USB, PS/2, NES pads, the link) is frank-sdk's (the frank-sdk submodule).
+#
+# Two emulation cores: Frodo Lite (line-based) and Frodo SC (cycle-exact,
+# C64_ACCURATE). The SID renders off the emulation core: on the Next's
+# slave over the link, on every other board on core 1 (C64_SID_OFFLOAD).
+#
+cmake_minimum_required(VERSION 3.19)
 
-    # Not choices on this board: HDMI is hardwired, and GPIO20..43 being
-    # the link means there is no PS/2 header and no NES pad header, so USB
-    # HID is the only input path.
-    set(VIDEO_TYPE "HDMI" CACHE STRING "" FORCE)
-    set(USB_HID_ENABLED ON CACHE BOOL "" FORCE)
-    set(PS2_KEYBOARD_ENABLED OFF CACHE BOOL "" FORCE)
-
-    # C2_LOCAL_SOUND=1 keeps the SID on the master. It is the A/B control
-    # for the offload, which is otherwise on by default because it works
-    # and is measurably better.
-    #
-    # Measured at 504 MHz on identical hardware, idle BASIC screen:
-    #   local:     EMU 2.8 ms, SID bucket 523 us
-    #   offloaded: EMU 2.5 ms, SID bucket 181 us  (the link exchange)
-    # 342 us per frame recovered, ~12% of emulation work, at a cost of
-    # one frame of audio latency.
-    set(C2_LOCAL_SOUND "0" CACHE STRING "C2: render the SID locally instead of on the slave")
-    if(NOT C2_LOCAL_SOUND)
-        set(C2_SID_LINK ON)
-    endif()
+set(C64_BOARDS M1 M2 NA NB FZ FN Z0 PC TW AF OL SL SB)
+set(FRANK_BOARD "M2" CACHE STRING "Board: ${C64_BOARDS}")
+string(TOUPPER "${FRANK_BOARD}" FRANK_BOARD)
+if(FRANK_BOARD STREQUAL "NX")   # FRANK Next rev A, before rev B came
+    set(FRANK_BOARD NA CACHE STRING "Board: ${C64_BOARDS}" FORCE)
+endif()
+if(FRANK_BOARD STREQUAL "C2")   # the FRANK Core 2 master is the Next rev A master
+    set(FRANK_BOARD NA CACHE STRING "Board: ${C64_BOARDS}" FORCE)
+endif()
+if(NOT FRANK_BOARD IN_LIST C64_BOARDS)
+    message(FATAL_ERROR "frank-c64: FRANK_BOARD must be one of ${C64_BOARDS}")
 endif()
 
-# Video output type (VGA or HDMI)
-set(VIDEO_TYPE "VGA" CACHE STRING "Video output: VGA or HDMI")
-
-# Audio output configuration (I2S or PWM)
-set(AUDIO_TYPE "PWM" CACHE STRING "Audio output: I2S or PWM")
-
-# CPU overclock configuration (252, 378, 428(VGA), 504 MHz)
-set(CPU_SPEED "378" CACHE STRING "CPU speed: 252, 378, 428 (VGA only), 504 MHz")
-
-# PSRAM speed configuration (84, 100, 133, 166 MHz target)
-#set(PSRAM_SPEED "133" CACHE STRING "PSRAM max frequency in MHz: 84, 100, 133, 166")
-set(FLASH_MAX_FREQ_MHZ "66")
-
-if(VIDEO_TYPE STREQUAL "HDMI")
-    set(VIDEO_HDMI ON)
-elseif(VIDEO_TYPE STREQUAL "VGA")
-    set(VIDEO_VGA ON)
-endif()
-
-if(PICO_BOARD STREQUAL "pico")
-    if(BOARD_VARIANT STREQUAL "M1")
-        SET(BUILD_NAME "m1p1-${BUILD_NAME}")
-    elseif(BOARD_VARIANT STREQUAL "PC")
-        SET(BUILD_NAME "PCp1-${BUILD_NAME}")
-    elseif(BOARD_VARIANT STREQUAL "Z0")
-        SET(BUILD_NAME "z0p1-${BUILD_NAME}")
-    else()  # M2
-        SET(BUILD_NAME "m2p1-${BUILD_NAME}")
-    endif()
-else()
-    if(BOARD_VARIANT STREQUAL "M1")
-        SET(BUILD_NAME "m1p2-${BUILD_NAME}")
-    elseif(BOARD_VARIANT STREQUAL "PC")
-        SET(BUILD_NAME "PCp2-${BUILD_NAME}")
-    elseif(BOARD_VARIANT STREQUAL "Z0")
-        SET(BUILD_NAME "z0p2-${BUILD_NAME}")
-    elseif(BOARD_VARIANT STREQUAL "C2")
-        SET(BUILD_NAME "c2m-${BUILD_NAME}")   # "c2m" = Core 2 master half
-    else()  # M2
-        SET(BUILD_NAME "m2p2-${BUILD_NAME}")
+# The USB ports (frank-idtech1's). Where the native port is the only USB
+# host (M1, M2, PC, NA, NB, TW, OL) it stays the keyboard/gamepad host: no
+# console on M1/M2/PC (their UART0 pins are the PS/2 port), the UART on
+# NA/NB (GPIO46/45), TW (UART1, its CH340C) and OL. A bench build takes
+# -DFRANK_CONSOLE=usb (the native port is then the console, PS/2 the
+# keyboard). Z0, FN, FZ, AF keep the SDK's choice: the console on the
+# native port, the host on PIO-USB. The slave has no input: its console
+# is the board's (SL: UART1 on J4).
+if(NOT DEFINED FRANK_CONSOLE)
+    if(FRANK_BOARD MATCHES "^(M1|M2|PC)$")
+        set(FRANK_CONSOLE none CACHE STRING "Console: usb, uart or none")
+    elseif(FRANK_BOARD MATCHES "^(NA|NB|TW|OL)$")
+        set(FRANK_CONSOLE uart CACHE STRING "Console: usb, uart or none")
     endif()
 endif()
-
-IF(VIDEO_VGA)
-    SET(BUILD_NAME "${BUILD_NAME}-VGA")
-endif ()
-IF(VIDEO_HDMI)
-    SET(BUILD_NAME "${BUILD_NAME}-HDMI")
-endif ()
-
-if(PICO_BOARD STREQUAL "pico")
-
-    SET(BUILD_NAME "${BUILD_NAME}-${CPU_SPEED}MHz-${AUDIO_TYPE}-${FIRMWARE_VERSION}")
-else()
-    if (PSRAM_SPEED)
-        SET(BUILD_NAME "${BUILD_NAME}-${CPU_SPEED}MHz-F${FLASH_MAX_FREQ_MHZ}-P${PSRAM_SPEED}-${AUDIO_TYPE}-${FIRMWARE_VERSION}")
+if(NOT DEFINED FRANK_USB_HOST AND FRANK_BOARD MATCHES "^(M1|M2|PC|NA|NB|TW|OL)$")
+    if(FRANK_CONSOLE STREQUAL "usb")
+        set(FRANK_USB_HOST none CACHE STRING "USB host: native, pio or none")
     else()
-        SET(BUILD_NAME "${BUILD_NAME}-${CPU_SPEED}MHz-F${FLASH_MAX_FREQ_MHZ}-${AUDIO_TYPE}-${FIRMWARE_VERSION}")
+        set(FRANK_USB_HOST native CACHE STRING "USB host: native, pio or none")
     endif()
 endif()
 
-# CPU voltage selection based on speed
-if(CPU_SPEED GREATER_EQUAL 504)
-    set(CPU_VOLTAGE "VREG_VOLTAGE_1_65")
-elseif(CPU_SPEED GREATER_EQUAL 378)
-    set(CPU_VOLTAGE "VREG_VOLTAGE_1_60")
+if(NOT FRANK_SDK)
+    set(FRANK_SDK ${CMAKE_CURRENT_LIST_DIR}/frank-sdk)
+endif()
+include(${FRANK_SDK}/cmake/board.cmake)
+
+set(C64_SLAVE OFF)
+if(FRANK_BOARD_ROLE STREQUAL "slave")
+    set(C64_SLAVE ON)
+endif()
+
+# The video output (frank-sdk FRANK_VIDEO_OUT): HDMI everywhere, VGA on M1,
+# M2 and PC, composite on M2.
+set(FRANK_VIDEO_OUT "hdmi" CACHE STRING "Video output: hdmi, vga or composite")
+if(FRANK_VIDEO_OUT STREQUAL "vga" AND NOT FRANK_BOARD MATCHES "^(M1|M2|PC)$")
+    message(FATAL_ERROR "frank-c64: VGA is on M1, M2 and PC")
+endif()
+if(FRANK_VIDEO_OUT STREQUAL "composite" AND NOT FRANK_BOARD STREQUAL "M2")
+    message(FATAL_ERROR "frank-c64: composite is on M2")
+endif()
+
+# Clocks (frank-idtech1's). Overclocked: 504 MHz, or the board's highest
+# (TW: 378). Not: 378, or 252 where that is all the output takes (PIO HDMI
+# divides clk_sys by a whole number of 252 MHz: M1, Z0; TW's 378 is already
+# its top). Every 640x480 output needs clk_sys a multiple of 126 MHz. The
+# PSRAM and flash take the board file's tuned values at its own clock.
+#
+# The two halves of the Next MUST run the same clock: the slave's receive
+# loop is timed against the master's byte period. The master checks the
+# slave's clock at HELLO and refuses a mismatch, so build both the same way.
+option(C64_OVERCLOCK "Overclocked (504 MHz) instead of 378 MHz" ON)
+set(_pio_hdmi OFF)
+if(FRANK_VIDEO_OUT STREQUAL "hdmi" AND (FRANK_BOARD_VIDEO_BACKEND STREQUAL "pio" OR FRANK_HDMI_BACKEND MATCHES "^(pio|murm)$"))
+    set(_pio_hdmi ON)
+endif()
+if(FRANK_VIDEO_OUT STREQUAL "composite" AND NOT C64_OVERCLOCK)
+    message(STATUS "frank-c64: composite runs at 504 MHz only: overclocked")   # frank-sdk gotchas/composite-504-only
+    set(C64_OVERCLOCK ON)
+endif()
+if(C64_OVERCLOCK)
+    if(FRANK_BOARD STREQUAL "TW")
+        set(C64_CPU_MHZ 378)
+    else()
+        set(C64_CPU_MHZ 504)
+    endif()
+elseif(FRANK_BOARD STREQUAL "TW" OR _pio_hdmi)
+    set(C64_CPU_MHZ 252)
 else()
-    set(CPU_VOLTAGE "VREG_VOLTAGE_1_50")
+    set(C64_CPU_MHZ 378)
+endif()
+# a bench build at any clock (a multiple of 126 MHz)
+set(C64_MHZ "" CACHE STRING "clk_sys in MHz (252, 378, 504) instead of C64_OVERCLOCK's")
+if(C64_MHZ)
+    set(C64_CPU_MHZ ${C64_MHZ})
+endif()
+if(C64_CPU_MHZ GREATER_EQUAL 504)
+    set(C64_VREG VREG_VOLTAGE_1_65)
+elseif(C64_CPU_MHZ GREATER_EQUAL 378)
+    set(C64_VREG VREG_VOLTAGE_1_50)
+else()
+    set(C64_VREG VREG_VOLTAGE_1_10)
 endif()
 
-# I2S Audio pin configuration based on board variant
-if(BOARD_VARIANT STREQUAL "M1")
-    set(I2S_DATA_PIN "26")
-    set(I2S_CLOCK_PIN_BASE "27")
-    set(PWM_RIGHT_PIN "26")
-    set(PWM_LEFT_PIN "27")
-elseif(BOARD_VARIANT STREQUAL "PC")
-    set(PWM_RIGHT_PIN "27")
-    set(PWM_LEFT_PIN "28")
-elseif(BOARD_VARIANT STREQUAL "Z0")
-    set(I2S_DATA_PIN "10")
-    set(I2S_CLOCK_PIN_BASE "11")
-    set(PWM_RIGHT_PIN "10")
-    set(PWM_LEFT_PIN "11")
-else()  # M2
-    set(I2S_DATA_PIN "9")
-    set(I2S_CLOCK_PIN_BASE "10")
-    set(PWM_RIGHT_PIN "10")
-    set(PWM_LEFT_PIN "11")
+# Accurate mode: cycle-exact CPU, VIC-II, CIAs and 1541 (Frodo SC).
+#
+# This is what raster splits, FLI, sprite multiplexers and most fastloaders
+# need - line-based emulation cannot express an effect that changes a VIC
+# register partway through a raster line. It costs several times Frodo
+# Lite: 16.1-17.1 ms of the 20 ms frame at 504 MHz with the SID rendered
+# on core 1 (docs/PERFORMANCE.md, after the CIA and VIC fast paths of
+# December 2026), so it needs 504 MHz: the default there on the Next (the
+# slave renders the SID) and on the HSTX boards, whose core 1 has only the
+# HSTX line interrupt beside the SID. Off at 378 and 252 MHz, and on the
+# PIO-HDMI boards (M1, Z0, murm) until their core 1 load is measured;
+# -DC64_ACCURATE=ON/OFF overrides either way.
+#
+# FRODO_SC changes class layouts across CPUC64.h, VIC.h, CIA.h, VIA.h and
+# CPU1541.h, so the source swap below is all-or-nothing - mixing an SC
+# object with a Lite one gives silent memory corruption, not a link error.
+if(FRANK_BOARD MATCHES "^(NA|NB)$")
+    set(_accurate_default ON)
+elseif(C64_CPU_MHZ GREATER_EQUAL 504 AND NOT _pio_hdmi AND FRANK_VIDEO_OUT STREQUAL "hdmi")
+    set(_accurate_default ON)
+else()
+    set(_accurate_default OFF)
 endif()
+option(C64_ACCURATE "Cycle-accurate emulation (Frodo SC)" ${_accurate_default})
 
-# USB HID Host support (keyboard and gamepad via USB)
-# When enabled, USB CDC stdio is disabled!
-option(USB_HID_ENABLED "Enable USB HID Host for keyboard/gamepad" ON)
-
-# PS/2 keyboard support toggle
-option(PS2_KEYBOARD_ENABLED "Enable PS/2 keyboard input" ON)
-
-# Verbose debug logging toggle
-option(DEBUG_LOGS_ENABLED "Enable verbose debug logging" OFF)
-
-# Per-subsystem frame profiler. Prints one line per second and draws an
-# overlay on the emulated screen. Needs a console: pair with
-# -DUSB_HID_ENABLED=OFF (CDC) or -DUART_ENABLED=ON.
-option(PROFILE "Enable the per-subsystem frame profiler" OFF)
+# Where the SID renders: "link" on the Next (the slave half, over the link),
+# "core1" on a single-chip board (core 1, between the video output's
+# interrupts), "none" to keep it on the emulation core (the A/B control).
+# Offloaded, the renderer runs its oscillators at the SID clock
+# (SID_CYCLE_EXACT: hard sync, ring modulation, the noise LFSR, a two-pole
+# filter); on the emulation core it keeps the cheaper per-sample path.
+if(FRANK_BOARD MATCHES "^(NA|NB)$")
+    set(_offload_default link)
+else()
+    set(_offload_default core1)
+endif()
+set(C64_SID_OFFLOAD "${_offload_default}" CACHE STRING "SID renderer: link (the Next's slave), core1, none")
+set_property(CACHE C64_SID_OFFLOAD PROPERTY STRINGS link core1 none)
+if(C64_SID_OFFLOAD STREQUAL "link" AND NOT FRANK_BOARD_PAIR)
+    message(FATAL_ERROR "frank-c64: C64_SID_OFFLOAD=link needs a board with a link (NA, NB)")
+endif()
+# Measured on the Next's slave: 8.6-9.9 ms of render per frame at 504 MHz
+# (docs/C2_SID_SPLIT.md). Core 1 has the whole frame for it beside the
+# video interrupt at 504 and 378 MHz; at 252 the cheaper path.
+# A core 1 busy for half the frame also slows core 0 (the SRAM is shared):
+# measured 0.3 ms a frame on the M2. Accurate mode now has the room for it
+# at 504 MHz (17.1 ms with, 16.9 without); at 252 MHz the cheaper path.
+if(C64_CPU_MHZ GREATER_EQUAL 378)
+    set(_cycle_exact_default ON)
+else()
+    set(_cycle_exact_default OFF)
+endif()
+option(C64_SID_CYCLE_EXACT "The offloaded SID's oscillators at the SID clock" ${_cycle_exact_default})
+if(C64_ACCURATE AND C64_SID_OFFLOAD STREQUAL "none")
+    message(WARNING "frank-c64: accurate mode with the SID on the emulation core does not fit a 20 ms frame at 504 MHz")
+endif()
 
 # Processor-level 1541 emulation: run the drive's own 6502 against the
 # GCR image instead of trapping the KERNAL's IEC routines. It is what
 # fastloaders and copy protection talk to, and it costs real frame time,
 # so it is opt-in and wants measuring per board before it goes on by
 # default. Both emulation cores support it; see docs/KNOWN_ISSUES.md.
-option(EMUL_1541_PROC "Emulate the 1541 drive CPU (needed for fastloaders)" OFF)
+option(C64_EMUL_1541_PROC "Emulate the 1541 drive CPU (needed for fastloaders)" OFF)
 
-# Unattended benchmark hooks. The disk browser needs F10 on a physical
-# keyboard, so without these a scripted measurement can only ever profile
-# the BASIC prompt — which is a far lighter workload than a real game.
-#
-#   -DAUTOSTART=/c64/TURRI2D0.D64   load this file a couple of seconds in
-#   -DAUTOSTART_RUN=400             then type RUN at this frame (D64 needs it:
-#                                   LOAD"*",8,1 fills the 10-byte keyboard
-#                                   buffer exactly, leaving no room for RUN)
-#   -DAUTOSTART_FIRE=900            after N frames, pulse fire + SPACE and,
-#                                   on the opposite phase, RETURN - enough
-#                                   to get past title screens and the
-#                                   trainer menus cracked disks add
-set(AUTOSTART "" CACHE STRING "Path on SD to load automatically at boot")
-set(AUTOSTART_RUN "" CACHE STRING "Frame at which to type RUN")
-set(AUTOSTART_FIRE "" CACHE STRING "Pulse joystick fire after this many frames")
-set(AUTOSTART_DELAY_FRAMES "150" CACHE STRING "Frames to wait before autostarting")
-# debug line (to connect other pico for this)
-option(UART_ENABLED "Enable USB HID Host for keyboard/gamepad" OFF)
+# Relocate the hot emulation path into SRAM (memmap_c64.ld). Worth a
+# measured 14% (docs/PERFORMANCE.md); -DC64_SRAM_HOT_PATH=OFF keeps
+# frank-sdk's plain linker script.
+option(C64_SRAM_HOT_PATH "Relocate the hot emulation path into SRAM" ON)
 
-# Accurate mode: cycle-exact CPU, VIC-II, CIAs and 1541 (Frodo SC).
-#
-# This is what raster splits, FLI, sprite multiplexers and most
-# fastloaders need - line-based emulation cannot express an effect that
-# changes a VIC register partway through a raster line.
-#
-# C2 only, and gated rather than default because it costs several times
-# Frodo Lite. The headroom is there on that board: measured emulation
-# work at 504 MHz is 2.5 ms of a 20 ms frame (docs/PERFORMANCE.md), so
-# roughly 7x. Other boards keep Lite.
-#
-# FRODO_SC changes class layouts across CPUC64.h, VIC.h, CIA.h, VIA.h and
-# CPU1541.h, so the source swap below is all-or-nothing - mixing an SC
-# object with a Lite one gives silent memory corruption, not a link error.
-option(ACCURATE "Cycle-accurate emulation (Frodo SC). C2 only." OFF)
+# Per-subsystem frame profiler: one line per second on the console and an
+# overlay on the emulated screen (needs a console: -DFRANK_CONSOLE=usb).
+option(C64_PROFILE "Enable the per-subsystem frame profiler" OFF)
 
-if(ACCURATE AND NOT BOARD_VARIANT STREQUAL "C2")
-    message(FATAL_ERROR
-        "ACCURATE=ON is supported on BOARD_VARIANT=C2 only. Other boards "
-        "do not have the frame budget for cycle-accurate emulation.")
+# Accurate mode: compile the three hot chips and the cycle loop as one
+# translation unit, so the per-cycle calls inline into the loop
+# (src/rp2350/c64_core_sc.cpp). -DC64_UNITY_CORE=OFF builds them apart.
+option(C64_UNITY_CORE "Accurate mode: the hot chips and the cycle loop in one translation unit" ON)
+
+# Unattended benchmark hooks (docs/PERFORMANCE.md):
+#   -DC64_AUTOSTART=/c64/TURRI2D0.D64   load this file a couple of seconds in
+#   -DC64_AUTOSTART_RUN=400             then type RUN at this frame
+#   -DC64_AUTOSTART_FIRE=900            after N frames, pulse fire + SPACE and,
+#                                       on the opposite phase, RETURN
+set(C64_AUTOSTART "" CACHE STRING "Path on SD to load automatically at boot")
+set(C64_AUTOSTART_RUN "" CACHE STRING "Frame at which to type RUN")
+set(C64_AUTOSTART_FIRE "" CACHE STRING "Pulse joystick fire after this many frames")
+set(C64_AUTOSTART_DELAY_FRAMES "150" CACHE STRING "Frames to wait before autostarting")
+
+# the image's name: <board>_frank-c64_<output>_<MHz>.uf2 (vgapio: VGA on
+# PIO; dvi: frank-sdk's murm, plain DVI over PIO); the slave's
+# <board>_frank-c64-sid_<MHz>.uf2
+set(C64_OUT_NAME ${FRANK_VIDEO_OUT})
+if(FRANK_VIDEO_OUT STREQUAL "vga" AND FRANK_VGA_BACKEND STREQUAL "pio")
+    set(C64_OUT_NAME vgapio)
 endif()
-
-message(STATUS "FRANK C64 - Commodore 64 Emulator (Frodo4) for RP2040/RP2350")
-if (PSRAM_SPEED)
-    message(STATUS "Board: ${BOARD_VARIANT}, CPU: ${CPU_SPEED} MHz, PSRAM: ${PSRAM_SPEED} MHz, Voltage: ${CPU_VOLTAGE}")
+if(FRANK_VIDEO_OUT STREQUAL "hdmi" AND FRANK_HDMI_BACKEND STREQUAL "murm")
+    set(C64_OUT_NAME dvi)
+endif()
+if(C64_SLAVE)
+    set(C64_IMAGE frank-c64-sid_${C64_CPU_MHZ})
 else()
-    message(STATUS "Board: ${BOARD_VARIANT}, CPU: ${CPU_SPEED} MHz, PSRAM: N/A, Voltage: ${CPU_VOLTAGE}")
+    set(C64_IMAGE frank-c64_${C64_OUT_NAME}_${C64_CPU_MHZ})
 endif()
-message(STATUS "I2S Audio: DATA=${I2S_DATA_PIN}, CLK_BASE=${I2S_CLOCK_PIN_BASE}")
 
-include(pico_sdk_import.cmake)
+if(NOT CMAKE_BUILD_TYPE)
+    set(CMAKE_BUILD_TYPE Release)
+endif()
 
-set(OUTPUT_DIR "${CMAKE_SOURCE_DIR}/bin/${CMAKE_BUILD_TYPE}")
+include(${FRANK_SDK_DIR}/pico_sdk_import.cmake)
 
-# The UF2 lands here, and release.sh collects it from here. Note this is
-# genuinely the *archive* directory, not a typo: pico_add_extra_outputs
-# derives the UF2 path from the target's ARCHIVE_OUTPUT_DIRECTORY
-# (pico-sdk tools/CMakeLists.txt:578), so moving this moves the release
-# artifacts with it.
-set(CMAKE_ARCHIVE_OUTPUT_DIRECTORY "${OUTPUT_DIR}")
+project(frank-c64 C CXX ASM)
+set(CMAKE_C_STANDARD 11)
+# The shared Prefs.h uses operator<=>: C++20 on both halves.
+set(CMAKE_CXX_STANDARD 20)
 
-# Static libraries, however, must NOT be shared between build
-# directories. They used to land in ${OUTPUT_DIR} too, so configuring a
-# second variant and building it overwrote libdrivers.a and libps2kbd.a
-# in place, and the next build of the first variant linked against the
-# *other* board's drivers. It surfaces as a pile of undefined references
-# to psram_init and graphics_* — a link error with nothing to do with
-# the change being built. With two halves to build for C2 this would
-# happen constantly.
-#
-# Applied per-target below, once each library exists, so the executable
-# keeps the shared directory the SDK wants for the UF2.
-set(EMU_LIB_DIR "${CMAKE_BINARY_DIR}/lib")
+# version.txt holds "MAJOR MINOR" (release.sh writes it): "1 6" is 1.06. A
+# change to it configures every build directory again.
+set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS ${CMAKE_CURRENT_LIST_DIR}/version.txt)
+file(READ "${CMAKE_CURRENT_LIST_DIR}/version.txt" C64_VERSION_RAW)
+string(STRIP "${C64_VERSION_RAW}" C64_VERSION_RAW)
+string(REGEX REPLACE "[ \t.]+" ";" C64_VERSION_PARTS "${C64_VERSION_RAW}")
+list(GET C64_VERSION_PARTS 0 C64_VERSION_MAJOR)
+list(GET C64_VERSION_PARTS 1 C64_VERSION_MINOR)
+math(EXPR C64_VERSION_MINOR "${C64_VERSION_MINOR}")
+if(C64_VERSION_MINOR LESS 10)
+    set(C64_VERSION "${C64_VERSION_MAJOR}.0${C64_VERSION_MINOR}")
+else()
+    set(C64_VERSION "${C64_VERSION_MAJOR}.${C64_VERSION_MINOR}")
+endif()
 
-function(frank_keep_archive_local)
-    foreach(tgt ${ARGN})
-        if(TARGET ${tgt})
-            set_target_properties(${tgt} PROPERTIES
-                ARCHIVE_OUTPUT_DIRECTORY "${EMU_LIB_DIR}")
-        endif()
-    endforeach()
-endfunction()
+if(C64_SLAVE)
+    message(STATUS "frank-c64 ${C64_VERSION}: SID slave for ${FRANK_BOARD} (${FRANK_BOARD_NAME}), ${C64_CPU_MHZ} MHz")
+else()
+    message(STATUS "frank-c64 ${C64_VERSION}: ${FRANK_BOARD} (${FRANK_BOARD_NAME}), ${FRANK_VIDEO_OUT}, ${C64_CPU_MHZ} MHz, console ${FRANK_CONSOLE}")
+    if(C64_ACCURATE)
+        message(STATUS "frank-c64: Frodo SC (cycle-accurate), SID on ${C64_SID_OFFLOAD}")
+    else()
+        message(STATUS "frank-c64: Frodo Lite (line-based), SID on ${C64_SID_OFFLOAD}")
+    endif()
+endif()
 
 # Let a failed allocation return NULL, the way standard malloc does.
-#
 # The SDK defaults PICO_MALLOC_PANIC to 1, which makes check_alloc() call
-# panic() - and panic() on a board whose USB is a HID host is a
-# breakpoint nobody sees: the emulator stops mid-frame with the last
-# picture still on screen. It even defeats new(std::nothrow), because the
-# panic happens inside malloc before nothrow-new can test the result.
-#
-# It must be set at DIRECTORY scope and before pico_sdk_init(), since
-# pico_malloc is a separate target that target_compile_definitions on the
-# firmware does not reach.
+# panic() - and a panic on a board whose USB is a HID host is a breakpoint
+# nobody sees. It must be set at DIRECTORY scope and before pico_sdk_init().
 add_compile_definitions(PICO_MALLOC_PANIC=0)
-
-project(${BUILD_NAME} C CXX ASM)
-set(CMAKE_C_STANDARD 11)
-set(CMAKE_CXX_STANDARD 20)
 
 pico_sdk_init()
 
-# Copy driver subdirectories from murmapple structure
-add_subdirectory(drivers/fatfs)
-add_subdirectory(drivers/sdcard)
-add_subdirectory(drivers/usbhid)
+add_subdirectory(${FRANK_SDK_DIR} frank-sdk)
 
-# The PS/2 keyboard and NES pad headers do not exist on C2 — those GPIOs
-# are the inter-processor link — and the PS/2 driver would want a PIO
-# instance the link needs, since bus B reaches GPIO39 and only an
-# instance given the upper GPIO window can address it.
-if(PS2_KEYBOARD_ENABLED)
-    add_subdirectory(drivers/ps2kbd)
-endif()
-
-if(BOARD_VARIANT STREQUAL "C2")
-    set(NESPAD_ENABLED OFF)
-else()
-    set(NESPAD_ENABLED ON)
-endif()
-
-# The inter-processor link, C2 only. slave/CMakeLists.txt links the same
-# library, which is what stops the wire protocol drifting between halves.
-if(C2_SID_LINK)
-    add_subdirectory(link)
-endif()
-
-# Collect driver sources based on configuration
-set(DRIVER_SOURCES
-    drivers/audio.c
+# Definitions every translation unit of the emulator shares: the platform
+# flag that steers src/sysdeps.h, the board's timing, and the renderer
+# layout switches that MUST agree across the whole build.
+set(C64_DEFINES
+    FRODO_RP2350=1
+    FRANK_CPU_MHZ=${C64_CPU_MHZ}
+    FRANK_VREG=${C64_VREG}
+    CPU_CLOCK_MHZ=${C64_CPU_MHZ}
+    C64_VERSION="${C64_VERSION}"
+    C64_BOARD_ID="${FRANK_BOARD}"
+    C64_BOARD_NAME="${FRANK_BOARD_NAME}"
+    # The PSRAM allocator (src/rp2350/psram_compat.c) sits on frank-sdk's
+    # heap; the macro the Frodo sources test for its presence stays.
+    PSRAM_MAX_FREQ_MHZ=FRANK_PSRAM_MHZ
+    PICO_MALLOC_PANIC=0
+    $<$<BOOL:${C64_SRAM_HOT_PATH}>:SRAM_HOT_PATH=1>
+    $<$<NOT:$<BOOL:${C64_SRAM_HOT_PATH}>>:SRAM_HOT_PATH=0>
 )
 
-if(NESPAD_ENABLED)
-    list(APPEND DRIVER_SOURCES drivers/nespad/nespad.c)
-endif()
-
-if (PSRAM_SPEED)
-    list(APPEND DRIVER_SOURCES
-        drivers/psram_init.c
-        drivers/psram_allocator.c
+# ---------------------------------------------------------------------
+# The SID slave (FRANK Next's second RP2350): the master's SID register
+# writes come over the link, cycle-stamped; the samples go back. The
+# renderer is compiled from the master's own SID source, so the two halves
+# cannot render sound differently.
+# ---------------------------------------------------------------------
+if(C64_SLAVE)
+    add_executable(frank-c64
+        src/slave_main.c
+        src/rp2350/sid_render.cpp
+        src/rp2350/SID_rp2350.cpp
+        src/rp2350/Prefs_rp2350.cpp
     )
+    target_include_directories(frank-c64 PRIVATE src src/rp2350)
+    target_compile_definitions(frank-c64 PRIVATE
+        ${C64_DEFINES}
+        C64_SID_OFFLOAD=0
+        C64_SID_SLAVE=1
+        SID_CYCLE_EXACT=$<BOOL:${C64_SID_CYCLE_EXACT}>
+        ENABLE_DEBUG_LOGS=0
+        # the slave never allocates past its SID: no SRAM pressure
+        FRANK_CORE1_STACK=2048
+    )
+    target_compile_options(frank-c64 PRIVATE -O3 -ffunction-sections -fdata-sections -fno-strict-aliasing
+        $<$<COMPILE_LANGUAGE:CXX>:-fno-exceptions>)
+    target_link_libraries(frank-c64 pico_stdlib pico_multicore hardware_dma hardware_pio hardware_clocks frank_link)
+    frank_firmware(frank-c64 NAME ${C64_IMAGE})
+    return()
 endif()
 
-if (VIDEO_HDMI)
-    list(APPEND DRIVER_SOURCES drivers/HDMI.c)
-endif()
-
-if (VIDEO_VGA)
-    list(APPEND DRIVER_SOURCES drivers/vga.c)
-endif()
-
-# Create a library for drivers
-add_library(drivers ${DRIVER_SOURCES})
-
-# Every static library in the build keeps its archive inside the build
-# tree; only the executable's artifacts are shared. See EMU_LIB_DIR.
-frank_keep_archive_local(drivers ps2kbd fatfs sdcard usbhid link)
-
-# Generate PIO header for audio I2S (must be after add_library)
-pico_generate_pio_header(drivers ${CMAKE_CURRENT_LIST_DIR}/drivers/audio_i2s.pio)
-
-target_include_directories(drivers PUBLIC drivers drivers/nespad src ${CMAKE_CURRENT_BINARY_DIR})
-target_compile_definitions(drivers PRIVATE
-    BOARD_${BOARD_VARIANT}
-    I2S_DATA_PIN=${I2S_DATA_PIN}
-    I2S_CLOCK_PIN_BASE=${I2S_CLOCK_PIN_BASE}
-)
-# The scan-out cost instrument in HDMI.c. PROFILE_ENABLED is set on the
-# executable target, which does not reach this library - drivers is its
-# own archive.
-if(PROFILE)
-    target_compile_definitions(drivers PRIVATE HDMI_PROFILE=1)
-endif()
-if (PSRAM_SPEED)
-    target_compile_definitions(drivers PRIVATE PSRAM_MAX_FREQ_MHZ=${PSRAM_SPEED})
-endif()
-if(DEBUG_LOGS_ENABLED)
-    target_compile_definitions(drivers PRIVATE ENABLE_DEBUG_LOGS=1)
-else()
-    target_compile_definitions(drivers PRIVATE ENABLE_DEBUG_LOGS=0)
-endif()
-target_link_libraries(drivers
-    pico_stdlib
-    hardware_dma
-    hardware_pio
-    hardware_spi
-    hardware_clocks
-    hardware_irq
-    hardware_pwm
-)
+# ---------------------------------------------------------------------
+# The emulator
+# ---------------------------------------------------------------------
 
 # The emulated chips, in one of two mutually exclusive flavours.
-#
-# All-or-nothing: FRODO_SC changes the layout of MOS6510, MOS6569,
-# MOS6526, MOS6522 and MOS6502_1541, so an SC object linked against a
-# Lite one would agree on symbol names and disagree on offsets - silent
-# corruption rather than a link error.
-if(ACCURATE)
-    set(EMU_CORE_SOURCES
-        src/CPUC64_SC.cpp
-        src/VIC_SC.cpp
-        src/CIA_SC.cpp
+set(C64_GLUE_SOURCE src/rp2350/C64_rp2350.cpp)
+if(C64_ACCURATE)
+    set(C64_CORE_SOURCES
         src/CPU1541_SC.cpp
         src/VIA_SC.cpp
         # The 6502 opcode and addressing-mode tables. Only the per-cycle
-        # interpreter needs them - CPU_emulline.h decodes inline - which
-        # is why this file has never been in the build before.
+        # interpreter needs them - CPU_emulline.h decodes inline.
         src/CPU_common.cpp
     )
-    message(STATUS "Emulation: Frodo SC (cycle-accurate)")
+    if(C64_UNITY_CORE)
+        # the three hot chips and the loop, as one unit
+        set(C64_GLUE_SOURCE src/rp2350/c64_core_sc.cpp)
+    else()
+        list(APPEND C64_CORE_SOURCES src/CPUC64_SC.cpp src/VIC_SC.cpp src/CIA_SC.cpp)
+    endif()
 else()
-    set(EMU_CORE_SOURCES
+    set(C64_CORE_SOURCES
         src/CPUC64.cpp
         src/VIC.cpp
         src/CIA.cpp
@@ -393,285 +346,124 @@ else()
     )
 endif()
 
-# C2-only sources: the master's half of the SID seam. On every other
-# board these do not exist and SID_rp2350.cpp's DigitalRenderer is used
-# unchanged.
-set(C2_SOURCES "")
-if(C2_SID_LINK)
-    list(APPEND C2_SOURCES
-        src/rp2350/link_master.c
-        src/rp2350/sid_link.cpp
-    )
+# The SID seam: the master's half (the renderer that records writes and
+# trades them for samples once a frame) over one of two transports.
+set(C64_SID_SOURCES "")
+if(C64_SID_OFFLOAD STREQUAL "link")
+    list(APPEND C64_SID_SOURCES src/rp2350/sid_link.cpp src/rp2350/sid_link_master.c)
+elseif(C64_SID_OFFLOAD STREQUAL "core1")
+    list(APPEND C64_SID_SOURCES src/rp2350/sid_link.cpp src/rp2350/sid_core1.c src/rp2350/sid_render.cpp)
+else()
+    list(APPEND C64_SID_SOURCES src/rp2350/sid_none.c)
 endif()
 
-# Frodo4 C64 Emulator sources
-add_executable(${BUILD_NAME}
-    # RP2350 Platform layer
-    src/rp2350/main_rp2350.c
+add_executable(frank-c64
+    # the platform layer, on frank-sdk
+    src/rp2350/main.c
+    src/rp2350/video.c
+    src/rp2350/audio.c
+    src/rp2350/input.cpp
+    src/rp2350/psram_compat.c
+    src/rp2350/fatfs_stdio.c
+    src/rp2350/disk_loader.c
+    src/rp2350/profile.c
+    # the firmware UI: the welcome screen, the file browser, the settings
+    src/rp2350/font6x8.c
+    src/rp2350/ui_gfx.c
+    src/rp2350/ui_key.c
+    src/rp2350/ui_cfg.c
+    src/rp2350/ui_shell.c
+    src/rp2350/ui_files.c
+    src/rp2350/ui_menu.c
+    # the emulator's RP2350 glue
     src/rp2350/Display_rp2350.cpp
-    src/rp2350/C64_rp2350.cpp
+    ${C64_GLUE_SOURCE}
     src/rp2350/gcr_alloc.cpp
     src/rp2350/Prefs_rp2350.cpp
     src/rp2350/ROM_data.cpp
-    src/rp2350/sid_i2s.cpp
     src/rp2350/SID_rp2350.cpp
-    src/rp2350/input_rp2350.cpp
-    src/rp2350/disk_loader.c
-    src/rp2350/disk_ui.c
-    src/rp2350/startscreen.c
-    src/rp2350/fatfs_stdio.c
-    src/rp2350/profile.c
-    ${C2_SOURCES}
-
-    # Frodo4 emulator core (C++) - full emulation
-    # src/SID.cpp  # Replaced by SID_rp2350.cpp (uses I2S instead of SDL)
-    ${EMU_CORE_SOURCES}
+    ${C64_SID_SOURCES}
+    # the Frodo 4 core
+    ${C64_CORE_SOURCES}
     src/IEC.cpp
     src/Cartridge.cpp
     src/REU.cpp
-    src/rp2350/Tape_stub.cpp  # Stub implementation for RP2350
+    src/rp2350/Tape_stub.cpp
     src/1541d64.cpp
-    # src/1541t64.cpp  # Disabled for RP2350 (T64 tape archives not supported)
     src/1541gcr.cpp
-    # src/1541fs.cpp   # Disabled for RP2350 (filesystem drive not supported)
 )
 
-if (PICO_BOARD STREQUAL "pico")
-    pico_define_boot_stage2(slower_boot2 ${PICO_DEFAULT_BOOT_STAGE2_FILE})
-    target_compile_definitions(slower_boot2 PRIVATE PICO_FLASH_SPI_CLKDIV=4)
-    pico_set_boot_stage2(${BUILD_NAME} slower_boot2)
-endif()
+target_include_directories(frank-c64 PRIVATE src src/rp2350)
 
-# FRODO_SC must reach every translation unit that sees the chip headers,
-# not just the emulator core: it changes class layouts, so a file that
-# includes CPUC64.h without it disagrees about member offsets.
-if(ACCURATE)
-    target_compile_definitions(${BUILD_NAME} PRIVATE FRODO_SC=1)
-    message(STATUS "Using Frodo SC (cycle-accurate emulation)")
-else()
-    message(STATUS "Using Frodo Lite (line-based emulation)")
-endif()
-
-target_include_directories(${BUILD_NAME} PRIVATE
-    src
-    src/rp2350
-    drivers
+target_compile_definitions(frank-c64 PRIVATE
+    ${C64_DEFINES}
+    $<$<BOOL:${C64_ACCURATE}>:FRODO_SC=1>
+    $<$<BOOL:${C64_EMUL_1541_PROC}>:EMUL_1541_PROC=1>
+    $<$<NOT:$<BOOL:${C64_EMUL_1541_PROC}>>:EMUL_1541_PROC=0>
+    $<$<BOOL:${C64_PROFILE}>:PROFILE_ENABLED=1>
+    $<$<NOT:$<BOOL:${C64_PROFILE}>>:PROFILE_ENABLED=0>
+    ENABLE_DEBUG_LOGS=0
+    # sound rings for an emulator that renders once a frame: 2048 frames
+    # is 46 ms at 44.1 kHz, two frames of lead and room for a late one
+    FRANK_AUDIO_RING=2048
+    FRANK_HDMI_AUDIO_RING=2048
+    # core 1 runs the video interrupt and the SID renderer; frank_core1_stack_used()
+    # ("~C core1~") shows what it takes
+    FRANK_CORE1_STACK=8192
+    # no 640x480 line buffers: the picture is 320x240
+    FRANK_VIDEO_NO_HIRES=1
+    FRANK_CONSOLE_LINE=256
 )
 
-# Stack size.
-#
-# The SDK defaults to 2 KB per core while SCRATCH_X and SCRATCH_Y are
-# 4 KB each, so half of each is simply unused. That matters here because
-# pico_runtime_init installs an MPU stack guard at __StackBottom: an
-# overflow is not a silent corruption but a fault, and it surfaces at the
-# *prologue* of whichever function happened to push next — which reads
-# like a wild jump into that function rather than like a stack problem.
-#
-# Frodo's per-line call chain (run loop -> chip EmulateLine -> renderer)
-# plus a profiling build's snprintf is deep enough to matter.
-set(STACK_SIZE "0x1000" CACHE STRING "Per-core stack size in bytes")
-target_compile_definitions(${BUILD_NAME} PRIVATE
-    PICO_STACK_SIZE=${STACK_SIZE}
-    PICO_CORE1_STACK_SIZE=${STACK_SIZE}
-)
-
-target_compile_definitions(${BUILD_NAME} PRIVATE
-    BOARD_${BOARD_VARIANT}
-    CPU_CLOCK_MHZ=${CPU_SPEED}
-    CPU_VOLTAGE=${CPU_VOLTAGE}
-    FLASH_MAX_FREQ_MHZ=${FLASH_MAX_FREQ_MHZ}
-    FIRMWARE_VERSION="${FIRMWARE_VERSION}"
-    # RP2350 platform flag
-    FRODO_RP2350=1
-)
-if (PSRAM_SPEED)
-    target_compile_definitions(${BUILD_NAME} PRIVATE PSRAM_MAX_FREQ_MHZ=${PSRAM_SPEED})
-endif()
-
-if(AUDIO_TYPE STREQUAL "I2S")
-    target_compile_definitions(${BUILD_NAME} PRIVATE
-        # Disable SDL and GTK
-        # I2S Audio configuration
-        # NOTE: HDMI uses PIO1, PS/2 uses PIO0 SM0 (claimed dynamically)
-        # So I2S uses PIO0 SM2 (claimed statically before PS/2 init)
-        PICO_AUDIO_I2S_PIO=0
-        PICO_AUDIO_I2S_STATE_MACHINE=2
-        PICO_AUDIO_I2S_DMA_IRQ=1
-        PICO_AUDIO_I2S_DMA_CHANNEL=6
-        PICO_AUDIO_I2S_DATA_PIN=${I2S_DATA_PIN}
-        PICO_AUDIO_I2S_CLOCK_PIN_BASE=${I2S_CLOCK_PIN_BASE}
-    )
-    target_compile_definitions(drivers PRIVATE FEATURE_AUDIO_I2S=1)
-elseif(AUDIO_TYPE STREQUAL "PWM")
-    target_compile_definitions(${BUILD_NAME} PRIVATE FEATURE_AUDIO_PWM=1)
-    target_compile_definitions(drivers PRIVATE FEATURE_AUDIO_PWM=1)
-endif()
-
-if (VIDEO_HDMI)
-    target_compile_definitions(${BUILD_NAME} PRIVATE
-        VIDEO_HDMI
-        VIDEO=HDMI
-    )
-endif()
-if (VIDEO_VGA)
-    target_compile_definitions(${BUILD_NAME} PRIVATE
-        VIDEO_VGA
-        VIDEO=VGA
-    )
-endif()
-
-if(PS2_KEYBOARD_ENABLED)
-    target_compile_definitions(${BUILD_NAME} PRIVATE ENABLE_PS2_KEYBOARD=1)
+if(C64_SID_OFFLOAD STREQUAL "none")
+    target_compile_definitions(frank-c64 PRIVATE C64_SID_OFFLOAD=0 SID_CYCLE_EXACT=0)
 else()
-    target_compile_definitions(${BUILD_NAME} PRIVATE ENABLE_PS2_KEYBOARD=0)
-endif()
-
-if(NESPAD_ENABLED)
-    target_compile_definitions(${BUILD_NAME} PRIVATE ENABLE_NESPAD=1)
-else()
-    target_compile_definitions(${BUILD_NAME} PRIVATE ENABLE_NESPAD=0)
-endif()
-
-if(DEBUG_LOGS_ENABLED)
-    target_compile_definitions(${BUILD_NAME} PRIVATE ENABLE_DEBUG_LOGS=1)
-else()
-    target_compile_definitions(${BUILD_NAME} PRIVATE ENABLE_DEBUG_LOGS=0)
-endif()
-
-if(AUTOSTART)
-    target_compile_definitions(${BUILD_NAME} PRIVATE
-        AUTOSTART_PATH="${AUTOSTART}"
-        AUTOSTART_DELAY_FRAMES=${AUTOSTART_DELAY_FRAMES})
-    message(STATUS "Autostart: ${AUTOSTART} after ${AUTOSTART_DELAY_FRAMES} frames")
-endif()
-if(AUTOSTART_RUN)
-    target_compile_definitions(${BUILD_NAME} PRIVATE AUTOSTART_RUN_FRAMES=${AUTOSTART_RUN})
-    message(STATUS "Autostart: RUN at frame ${AUTOSTART_RUN}")
-endif()
-if(AUTOSTART_FIRE)
-    target_compile_definitions(${BUILD_NAME} PRIVATE AUTOSTART_FIRE=${AUTOSTART_FIRE})
-    message(STATUS "Autostart: pulsing fire after frame ${AUTOSTART_FIRE}")
-endif()
-
-if(EMUL_1541_PROC)
-    target_compile_definitions(${BUILD_NAME} PRIVATE EMUL_1541_PROC=1)
-else()
-    target_compile_definitions(${BUILD_NAME} PRIVATE EMUL_1541_PROC=0)
-endif()
-
-if(PROFILE)
-    target_compile_definitions(${BUILD_NAME} PRIVATE PROFILE_ENABLED=1)
-    if(USB_HID_ENABLED AND NOT UART_ENABLED)
-        message(WARNING
-            "PROFILE is on but USB HID owns the USB port and UART is off — "
-            "the profiler has no console. Add -DUSB_HID_ENABLED=OFF or -DUART_ENABLED=ON.")
+    target_compile_definitions(frank-c64 PRIVATE C64_SID_OFFLOAD=1
+        SID_CYCLE_EXACT=$<BOOL:${C64_SID_CYCLE_EXACT}>)
+    if(C64_SID_OFFLOAD STREQUAL "link")
+        target_compile_definitions(frank-c64 PRIVATE C64_SID_LINK=1)
+        target_link_libraries(frank-c64 frank_link)
+    else()
+        target_compile_definitions(frank-c64 PRIVATE C64_SID_CORE1=1)
     endif()
-    message(STATUS "Frame profiler ENABLED")
-else()
-    target_compile_definitions(${BUILD_NAME} PRIVATE PROFILE_ENABLED=0)
 endif()
 
-# Optimization for maximum performance on RP2350
-# -O3: Maximum optimization including loop vectorization
-# -ffunction-sections -fdata-sections: Allow linker to remove unused code
-# -fno-strict-aliasing: Allow type punning (common in emulators)
-target_compile_options(${BUILD_NAME} PRIVATE
-    -O3
-    -ffunction-sections
-    -fdata-sections
-    -fno-strict-aliasing
-    -fno-exceptions
-    -fno-rtti
+if(C64_AUTOSTART)
+    target_compile_definitions(frank-c64 PRIVATE
+        AUTOSTART_PATH="${C64_AUTOSTART}"
+        AUTOSTART_DELAY_FRAMES=${C64_AUTOSTART_DELAY_FRAMES})
+    message(STATUS "frank-c64: autostart ${C64_AUTOSTART} after ${C64_AUTOSTART_DELAY_FRAMES} frames")
+endif()
+if(C64_AUTOSTART_RUN)
+    target_compile_definitions(frank-c64 PRIVATE AUTOSTART_RUN_FRAMES=${C64_AUTOSTART_RUN})
+endif()
+if(C64_AUTOSTART_FIRE)
+    target_compile_definitions(frank-c64 PRIVATE AUTOSTART_FIRE=${C64_AUTOSTART_FIRE})
+endif()
+
+# -O3 for the emulator; type punning is common in emulators
+target_compile_options(frank-c64 PRIVATE
+    -O3 -ffunction-sections -fdata-sections -fno-strict-aliasing
+    $<$<COMPILE_LANGUAGE:CXX>:-fno-exceptions>
+    $<$<COMPILE_LANGUAGE:CXX>:-fno-rtti>
+)
+# code core 1 runs from SRAM must not become calls to memcpy in flash
+set_source_files_properties(src/rp2350/video.c src/rp2350/sid_core1.c
+    PROPERTIES COMPILE_OPTIONS "-fno-tree-loop-distribute-patterns")
+
+target_link_libraries(frank-c64
+    pico_stdlib pico_multicore hardware_dma hardware_pio hardware_clocks hardware_flash
+    frank_video frank_audio frank_storage frank_input
 )
 
-target_link_libraries(${BUILD_NAME}
-    pico_stdlib
-    pico_multicore
-    hardware_dma
-    hardware_pio
-    hardware_clocks
-    hardware_vreg
-    hardware_spi
-    drivers
-    sdcard
-    fatfs
-    usbhid
-)
+# frank-sdk: the platform, the console, the image
+frank_firmware(frank-c64 NAME ${C64_IMAGE})
 
-if(PS2_KEYBOARD_ENABLED)
-    target_link_libraries(${BUILD_NAME} ps2kbd)
-endif()
-
-if(C2_SID_LINK)
-    target_link_libraries(${BUILD_NAME} link)
-    target_compile_definitions(${BUILD_NAME} PRIVATE C2_SID_LINK=1)
-    # Debug knob: compile and link the link code but never bring it up.
-    # Separates "the new code is present" from "the new code ran", which
-    # is the first split worth making when the master stops booting.
-    if(C2_LINK_NO_INIT)
-        target_compile_definitions(${BUILD_NAME} PRIVATE C2_LINK_NO_INIT=1)
-        message(STATUS "C2: link built but NOT initialised (debug)")
-    endif()
-    message(STATUS "C2: SID offloaded to the slave (build slave/ too)")
-elseif(BOARD_VARIANT STREQUAL "C2")
-    message(STATUS "C2: C2_LOCAL_SOUND — SID stays on the master")
-endif()
-
-# USB CDC stdio: enabled for debugging, but disabled when USB HID is enabled
-# (USB port can only be Host OR Device, not both)
-if(USB_HID_ENABLED)
-    pico_enable_stdio_usb(${BUILD_NAME} 0)
-    message(STATUS "USB CDC stdio disabled (USB HID Host is enabled)")
-else()
-    pico_enable_stdio_usb(${BUILD_NAME} 1)
-    # NOTE: Do NOT explicitly link tinyusb_device - pico_enable_stdio_usb handles it
-    # Explicit linking causes "CDC not enabled" warning and breaks USB Serial!
-    message(STATUS "USB CDC stdio ENABLED (USB HID Host is disabled)")
-endif()
-if(UART_ENABLED)
-    pico_enable_stdio_uart(${BUILD_NAME} 1)
-else()
-    pico_enable_stdio_uart(${BUILD_NAME} 0)
-endif()
-
-# Create UF2 output
-pico_add_extra_outputs(${BUILD_NAME})
-
-target_link_options(${BUILD_NAME} PRIVATE -Xlinker --print-memory-usage --data-sections)
-
-# Relocate the hot emulation path into SRAM.
-#
-# Without this the whole emulator executes from XIP flash at
-# FLASH_MAX_FREQ_MHZ behind an 8 KB cache, while a third of SRAM sits
-# unused. memmap.ld is the SDK's rp2350 memmap_default.ld plus three
-# marked hunks; see the comments there and in src/rp2350/ram_placement.h.
-#
-# RP2040 keeps the stock script: at 92% SRAM used it has nowhere to put
-# this, and its linker script is a different file anyway.
-# Relocate the hot emulation path into SRAM.
-#
-# Worth a measured 14% (docs/PERFORMANCE.md) - real, though a tuning win
-# rather than the transformation it was predicted to be.
-#
-# It was briefly defaulted OFF over an intermittent hard fault attributed
-# to it. That attribution did not survive re-testing: the fault does not
-# reproduce in any configuration, including the exact one that failed,
-# and the board has since run for well over half an hour at 504 MHz with
-# this on. See docs/KNOWN_ISSUES.md for the full retraction.
-#
-# -DSRAM_HOT_PATH=OFF reverts to the stock SDK script if it is ever
-# suspected again.
-option(SRAM_HOT_PATH "Relocate the hot emulation path into SRAM" ON)
-
-if(SRAM_HOT_PATH)
-    target_compile_definitions(${BUILD_NAME} PRIVATE SRAM_HOT_PATH=1)
-else()
-    target_compile_definitions(${BUILD_NAME} PRIVATE SRAM_HOT_PATH=0)
-endif()
-
-if(NOT PICO_BOARD STREQUAL "pico" AND SRAM_HOT_PATH)
-    pico_set_linker_script(${BUILD_NAME} ${CMAKE_CURRENT_LIST_DIR}/memmap.ld)
-    message(STATUS "Hot emulation path relocated to SRAM (memmap.ld)")
-elseif(NOT PICO_BOARD STREQUAL "pico")
-    message(STATUS "Hot emulation path left in XIP flash (SRAM_HOT_PATH=OFF)")
+# The hot emulation path in SRAM: frank-sdk's linker script with the
+# emulator's hunks (memmap_c64.ld, see there). Without it the whole
+# emulator executes from XIP flash behind the 16 KB cache.
+if(C64_SRAM_HOT_PATH)
+    pico_set_linker_script(frank-c64 ${CMAKE_CURRENT_SOURCE_DIR}/memmap_c64.ld)
+    set_property(TARGET frank-c64 APPEND PROPERTY LINK_DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/memmap_c64.ld)
+    message(STATUS "frank-c64: hot emulation path in SRAM (memmap_c64.ld)")
 endif()

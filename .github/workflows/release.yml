@@ -62,21 +62,21 @@ jobs:
           body: |
             ## FRANK C64 ${{ steps.version.outputs.version_dot }}
 
-            Commodore 64 emulator for RP2350 (Frodo4-based)
+            Commodore 64 emulator for RP2350 (Frodo 4), on frank-sdk
 
             ### Firmware files
 
-            **Supported chips:** RP2040, RP2350
+            One image per board, output and clock:
+            `frank-c64_<board>_<output>_<MHz>_<version>.uf2`, and the Next's SID slave
+            `frank-c64-sid_<sl|sb>_<MHz>_<version>.uf2` (flash both halves at one clock).
 
-            **Supported boards:**
-            - **M1** — Murmulator M1 (I2S + PWM audio)
-            - **M2** — Murmulator M2 (I2S + PWM audio)
-            - **PC** — Olimex PICO-PC (PWM audio only)
-            - **Z0** — Waveshare RP2350-PiZero (I2S + PWM audio)
+            **Boards (frank-sdk targets):** M1, M2, NA/NB (FRANK Next rev A/B, with SL/SB),
+            FZ, FN, Z0, PC, TW, AF, OL.
 
-            **Build matrix per board:** Chip × VGA/HDMI × Audio × CPU speed (378/428/504 MHz, 428 VGA only)
+            **Outputs:** HDMI; DVI (older DVI monitors, no HDMI sound); VGA on M1/M2/PC
+            (`vga`: DispHSTX, `vgapio`: the PIO back-end); composite on M2.
 
-            70 firmware variants total.
+            **Clocks:** 504 MHz, and 378 MHz (252 where PIO HDMI needs it).
 
             ### How to flash
             1. Hold BOOTSEL on your Pico 2 and plug in USB

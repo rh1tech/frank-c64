@@ -39,7 +39,10 @@ extern "C" {
 #include "debug_log.h"
 #include "pico/stdlib.h"
 #include "hardware/watchdog.h"
-#include "fatfs/ff.h"
+#include "ff.h"
+#include "c64_api.h"
+#include "input.h"
+#include "video.h"
 }
 
 // Platform-specific
@@ -47,9 +50,10 @@ extern "C" {
 #include "ROM_data.h"
 #include "profile.h"
 
-#if C2_SID_LINK
+#if C64_SID_OFFLOAD
 extern "C" {
 extern uint32_t sid_link_frame_cycle;
+uint32_t sid_link_cycle_now(void);
 void sid_link_end_frame(void);
 void sid_link_push_state(void);
 }
@@ -67,6 +71,11 @@ bool IsFrodoSC = false;
 
 // Global C64 instance (simplified for RP2350)
 C64 *TheC64 = nullptr;
+
+// What is loaded, for the file browser and the settings (c64_api.h)
+char c64_last_loaded[128];
+char c64_mounted_disk[128];
+bool c64_has_cartridge;
 
 // External display pointer
 static Display *g_display = nullptr;
@@ -506,6 +515,7 @@ void C64::InsertCartridge(const std::string &path)
         delete TheCart;
         TheCart = new NoCartridge;
         TheCPU->SetChips(TheVIC, TheSID, TheCIA1, TheCIA2, TheCart, TheIEC, TheTape);
+        c64_has_cartridge = false;
         ShowNotification("Cartridge removed");
         return;
     }
@@ -519,6 +529,7 @@ void C64::InsertCartridge(const std::string &path)
         delete TheCart;
         TheCart = new_cart;
         TheCPU->SetChips(TheVIC, TheSID, TheCIA1, TheCIA2, TheCart, TheIEC, TheTape);
+        c64_has_cartridge = true;
         ShowNotification("Cartridge inserted");
         MII_DEBUG_PRINTF("Cartridge loaded successfully\n");
 
@@ -548,7 +559,7 @@ void C64::InsertCartridge(const std::string &path)
  *  provides no object - so calling TheTape->EmulateCycle() would fault
  *  on the first cycle.
  */
-bool C64::emulate_c64_cycle()
+__attribute__((always_inline)) inline bool C64::emulate_c64_cycle()
 {
 	unsigned flags = TheVIC->EmulateCycle();
 
@@ -556,11 +567,13 @@ bool C64::emulate_c64_cycle()
 		TheSID->EmulateLine();
 	}
 
-	TheCIA1->EmulateCycle();
-	TheCIA2->EmulateCycle();
+	TheCIA1->EmulateCycleFast();
+	TheCIA2->EmulateCycleFast();
 	TheCPU->EmulateCycle();
 
-	++cycle_counter;
+	// FRANK C64: cycle_counter is advanced by the frame, in c64_run_frame();
+	// nothing reads it within one on this port (the SID's event stamps
+	// come from the VIC's position, sid_link_cycle_now()).
 
 	return flags & VIC_VBLANK;
 }
@@ -570,7 +583,7 @@ bool C64::emulate_c64_cycle()
  *  Emulate one cycle of the 1541.
  */
 
-void C64::emulate_1541_cycle()
+__attribute__((always_inline)) inline void C64::emulate_1541_cycle()
 {
 	TheCPU1541->EmulateVIACycle();
 	if (!TheCPU1541->Idle) {
@@ -794,6 +807,20 @@ static void c64_diag_sample(C64 *c64)
  *  Run one frame of emulation
  *  Returns true when frame is complete
  */
+#if C64_SID_OFFLOAD
+// Where in the frame a SID register write happens, for its event stamp:
+// under Frodo SC the VIC's position; in line mode the line's first cycle,
+// which the line loop keeps in sid_link_frame_cycle.
+extern "C" uint32_t sid_link_cycle_now(void)
+{
+#ifdef FRODO_SC
+    return TheC64 ? TheC64->TheVIC->FrameCycle() : 0;
+#else
+    return sid_link_frame_cycle;
+#endif
+}
+#endif
+
 bool c64_run_frame(void)
 {
     if (!TheC64) {
@@ -806,17 +833,13 @@ bool c64_run_frame(void)
 
     PROF_START();
 
-    // Poll input BEFORE frame emulation so games see current joystick state
-    c64->TheCIA1->Joystick1 = 0xff;
-    c64->TheCIA1->Joystick2 = 0xff;
-    c64->TheDisplay->PollKeyboard(c64->TheCIA1->KeyMatrix, c64->TheCIA1->RevMatrix, &c64->joykey);
-
-    // Apply both joystick states to both C64 ports
-    // F9 swaps which physical gamepad controls which port (handled in input_rp2350.cpp)
-    // Port 1 = Joystick1 ($DC01), Port 2 = Joystick2 ($DC00)
-    extern uint8_t input_get_joystick2(void);
-    c64->TheCIA1->Joystick1 &= c64->joykey;           // Port 1 from joystick1
-    c64->TheCIA1->Joystick2 &= input_get_joystick2(); // Port 2 from joystick2
+    // Poll input BEFORE frame emulation so games see current joystick state.
+    // Port 1 = Joystick1 ($DC01), Port 2 = Joystick2 ($DC00); which pad
+    // drives which is the input layer's (F9, the settings).
+    input_poll();
+    input_c64_state(c64->TheCIA1->KeyMatrix, c64->TheCIA1->RevMatrix,
+                    &c64->TheCIA1->Joystick1, &c64->TheCIA1->Joystick2);
+    c64->joykey = c64->TheCIA1->Joystick1;
 
 #ifdef AUTOSTART_FIRE
     // Unattended benchmark hook: pulse fire on both ports so a title
@@ -886,15 +909,13 @@ bool c64_run_frame(void)
         const bool run_1541 = ThePrefs.Emul1541Proc;
 
         while (!frame_done && cycles < MAX_CYCLES_PER_FRAME) {
-#if C2_SID_LINK
-            sid_link_frame_cycle = cycles;
-#endif
             frame_done = c64->emulate_c64_cycle();
             if (run_1541) {
                 c64->emulate_1541_cycle();
             }
             ++cycles;
         }
+        c64->cycle_counter += cycles;
 
         if (frame_done) {
             c64->TheCIA1->CountTOD();
@@ -903,7 +924,7 @@ bool c64_run_frame(void)
     }
     PROF_TICK(PROF_CPU);
 
-#if C2_SID_LINK
+#if C64_SID_OFFLOAD
     sid_link_end_frame();
     PROF_TICK(PROF_SID);
 #endif
@@ -921,7 +942,7 @@ bool c64_run_frame(void)
         //     watchdog_update();
         // }
 
-#if C2_SID_LINK
+#if C64_SID_OFFLOAD
         // Stamp SID writes with where in the frame they happened. Frodo
         // Lite runs the CPU a whole line at a time, so this is line
         // granularity — the same resolution DigitalRenderer already
@@ -991,7 +1012,7 @@ bool c64_run_frame(void)
         }
     }
 
-#if C2_SID_LINK
+#if C64_SID_OFFLOAD
     // One exchange per frame, here rather than per line: a control round
     // trip is ~140 us, so 312 of them would be five times the frame.
     sid_link_end_frame();
@@ -1075,6 +1096,7 @@ void c64_mount_disk(const uint8_t *data, uint32_t size, const char *filename)
     (void)size;
 
     MII_DEBUG_PRINTF("c64_mount_disk: %s\n", filename);
+    snprintf(c64_mounted_disk, sizeof(c64_mounted_disk), "%s", filename ? filename : "");
 
     /*
      * DOS-level IEC emulation by default; processor-level 1541 only if
@@ -1102,8 +1124,9 @@ void c64_mount_disk(const uint8_t *data, uint32_t size, const char *filename)
 }
 
 void c64_unmount_disk(void) {
-    if (TheC64)
+    if (TheC64 && c64_mounted_disk[0])
         TheC64->UnmountDrive8();
+    c64_mounted_disk[0] = 0;
 }
 
 void c64_eject_cartridge(void)
@@ -1210,6 +1233,7 @@ void c64_load_file(const char *filename)
         return;
 
     MII_DEBUG_PRINTF("c64_load_file: %s\n", filename);
+    snprintf(c64_last_loaded, sizeof(c64_last_loaded), "%s", filename);
 
     const char *ext = strrchr(filename, '.');
     if (!ext) {
@@ -1271,6 +1295,28 @@ void c64_load_cartridge(const char *filename)
     MII_DEBUG_PRINTF("c64_load_cartridge: %s\n", filename);
 
     TheC64->InsertCartridge(filename);
+}
+
+/*
+ *  The settings window's run-time preferences. ThePrefs is the live copy;
+ *  the chips learn of a change through NewPrefs, as Frodo's own editor
+ *  tells them.
+ */
+void c64_set_sid_type(bool is_8580)
+{
+    Prefs p = ThePrefs;
+    p.SIDType = is_8580 ? SIDTYPE_DIGITAL_8580 : SIDTYPE_DIGITAL_6581;
+    if (TheC64) TheC64->NewPrefs(&p);
+    ThePrefs = p;
+}
+
+void c64_set_palette(int which)
+{
+    Prefs p = ThePrefs;
+    p.Palette = which ? PALETTE_COLODORE : PALETTE_PEPTO;
+    if (TheC64) TheC64->NewPrefs(&p);
+    ThePrefs = p;
+    video_set_c64_palette(which ? 1 : 0);
 }
 
 }  // extern "C"

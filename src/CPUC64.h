@@ -23,6 +23,8 @@
 
 #include "C64.h"
 
+#include <string.h>
+
 
 // Set this to 1 for more precise CPU cycle calculation
 #ifndef PRECISE_CPU_CYCLES
@@ -144,7 +146,21 @@ public:
 #endif
 
 private:
+#ifdef FRODO_SC
+	// FRANK C64: the plain RAM read inline at every read in the cycle
+	// interpreter (most of them), the rest - the port, the ROMs, I/O, the
+	// cartridge - in read_byte_rest(). Exactly read_byte() as it was.
+	__attribute__((always_inline)) inline uint8_t read_byte(uint16_t adr)
+	{
+		if (adr >= 2 && adr < 0x8000) {
+			return ram[adr];
+		}
+		return read_byte_rest(adr);
+	}
+	uint8_t read_byte_rest(uint16_t adr);
+#else
 	uint8_t read_byte(uint16_t adr);
+#endif
 	uint8_t read_byte_io(uint16_t adr);
 	uint16_t read_word(uint16_t adr);
 	void write_byte(uint16_t adr, uint8_t byte);
@@ -193,11 +209,24 @@ private:
 	void check_interrupts();
 
 	bool irq_pending;
-	uint8_t irq_delay;			// Delay line for IRQ recognition (11→01→00)
-	uint8_t irq_off_delay;		// Delay line for IRQ deassertion (11→01→00)
-
 	bool nmi_pending;
+
+	// FRANK C64: the three delay lines side by side in one aligned word,
+	// so EmulateCycle() shifts them with one load and one store
+	// (shift_delay_lines) instead of three of each; the fourth byte stays
+	// zero. Each holds 0, 1 or 3, so no bit crosses a byte in the shift.
+	alignas(4) uint8_t irq_delay;	// Delay line for IRQ recognition (11→01→00)
+	uint8_t irq_off_delay;		// Delay line for IRQ deassertion (11→01→00)
 	uint8_t nmi_delay;			// Delay line for NMI recognition (11→01→00)
+	uint8_t delay_pad = 0;
+
+	__attribute__((always_inline)) inline void shift_delay_lines()
+	{
+		uint32_t d;
+		memcpy(&d, &irq_delay, 4);
+		d = (d >> 1) & 0x007f7f7fu;
+		memcpy(&irq_delay, &d, 4);
+	}
 
 	bool tape_write;			// Tape write signal
 

@@ -362,11 +362,11 @@ inline uint8_t MOS6510::read_byte_io(uint16_t adr)
  *  Read a byte from the CPU's address space
  */
 
-uint8_t MOS6510::read_byte(uint16_t adr)
+uint8_t MOS6510::read_byte_rest(uint16_t adr)
 {
 	if (adr < 0x8000) {
 		if (adr >= 2) {
-			return ram[adr];
+			return ram[adr];	// not reached: read_byte() has it inline
 		} else if (adr == 0) {
 			return ddr;
 		} else {
@@ -660,19 +660,24 @@ void MOS6510::check_interrupts()
 	}
 }
 
-void MOS6510::EmulateCycle()
+C64_HOT_INLINE void MOS6510::EmulateCycle()
 {
 	uint8_t data, tmp;
 
 	// Shift delay lines
-	irq_delay >>= 1;
-	irq_off_delay >>= 1;
-	nmi_delay >>= 1;
+	shift_delay_lines();
 
 #define RESET_PENDING (int_line[INT_RESET])
 #define CHECK_SO ;
 
 #include "CPU_emulcycle.h"
+
+/* FRANK C64: when the hot chips and the cycle loop are compiled as one
+ * translation unit (src/rp2350/c64_core_sc.cpp) the per-cycle entry is
+ * inlined into the loop; on its own, this is an ordinary function. */
+#ifndef C64_HOT_INLINE
+#define C64_HOT_INLINE
+#endif
 
 		// Extension opcode
 		case O_EXT:

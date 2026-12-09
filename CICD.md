@@ -4,7 +4,7 @@
 
 This project uses a **self-hosted GitHub Actions runner** named `rp2350-builder` to build firmware releases. The runner lives on a dedicated Debian x86_64 build server and is shared across multiple RP2350-based repositories under the `rh1tech` GitHub account.
 
-When a commit message starts with `release:` followed by a version number, the pipeline automatically builds all 40 firmware variants and publishes them as a GitHub Release.
+When a commit message starts with `release:` followed by a version number, the pipeline builds every release variant (`release.sh`: each frank-sdk board, output and clock) and publishes them as a GitHub Release. The checkout needs the `frank-sdk` submodule (`submodules: recursive` in the workflow).
 
 ## Architecture
 
@@ -77,27 +77,28 @@ When triggered by a `release:` commit on the `main` or `master` branch:
 
 1. **Checks out** the repository with submodules
 2. **Parses** the version from the first line of the commit message
-3. **Runs `release-ci.sh`** which builds all 20 firmware variants:
+3. **Runs `release-ci.sh`**, which is `release.sh` with the version on the command line
 
 ### Build matrix
 
-| Dimension | Values | Count |
-|-----------|--------|-------|
-| Board | M1, M2 | 2 |
-| Video | VGA, HDMI | 2 |
-| Audio | I2S, PWM | 2 |
-| CPU Speed | 378, 428 (VGA only), 504 MHz | 2–3 |
+`release.sh` builds one image per frank-sdk board, output and clock, USB as the
+keyboard/gamepad host (see the comment at the top of `release.sh` for the list):
 
-**Total**: 20 variants (428 MHz only valid for VGA)
+| Dimension | Values |
+|-----------|--------|
+| Board | M1, M2, NA, NB, FZ, FN, Z0, PC, TW, AF, OL; the SID slave SL, SB |
+| Output | HDMI; DVI (frank-sdk's murm back-end); VGA on M1/M2/PC (`vga`, `vgapio`); composite on M2 |
+| Clock | 504 MHz, 378 MHz (252 where PIO HDMI needs it) |
 
 ### Output filename convention
 
 ```
-frank-c64_m<BOARD>_<video>_<audio>_<cpu>mhz_<MAJOR>_<MINOR>.uf2
+frank-c64_<board>_<output>_<MHz>_<MAJOR>_<MINOR>.uf2
+frank-c64-sid_<sl|sb>_<MHz>_<MAJOR>_<MINOR>.uf2
 ```
 
-- `BOARD` — `1` (M1) or `2` (M2)
-- `video` — `vga` or `hdmi`
+- `board` — the frank-sdk target in lower case (`m2`, `na`, ...)
+- `output` — `hdmi`, `dvi`, `vga`, `vgapio` or `composite`
 - `audio` — `i2s` or `pwm`
 - `cpu` — CPU clock in MHz
 - `MAJOR_MINOR` — version with minor zero-padded (e.g., `1_04`)

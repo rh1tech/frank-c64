@@ -16,6 +16,7 @@
 #define ROM_DATA_H
 
 #include <cstdint>
+#include "pico.h"   // __aligned
 #include "../board_config.h"
 
 // ROM declarations (defined in ROM_data.cpp)

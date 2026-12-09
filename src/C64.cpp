@@ -622,8 +622,8 @@ bool C64::emulate_c64_cycle()
 	if (flags & VIC_HBLANK) {
 		TheSID->EmulateLine();
 	}
-	TheCIA1->EmulateCycle();
-	TheCIA2->EmulateCycle();
+	TheCIA1->EmulateCycleFast();
+	TheCIA2->EmulateCycleFast();
 	TheCPU->EmulateCycle();
 	TheTape->EmulateCycle();
 

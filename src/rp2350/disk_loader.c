@@ -1,245 +1,135 @@
 /*
- *  disk_loader.c - SD card disk image loader for RP2350
+ *  disk_loader.c - the SD card's directory listing for the file browser
  *
- *  FRANK C64 - Commodore 64 Emulator for RP2350
+ *  FRANK C64 - Commodore 64 emulator for RP2350
  *  Copyright (c) 2024-2026 Mikhail Matveev <xtreme@rh1.tech>
+ *  SPDX-License-Identifier: GPL-2.0-or-later
  *
- *  This program is free software; you can redistribute it and/or modify
- *  it under the terms of the GNU General Public License as published by
- *  the Free Software Foundation; either version 2 of the License, or
- *  (at your option) any later version.
- *
- *  Scans SD card for D64/G64/T64 disk images and provides
- *  a simple interface for mounting them.
+ *  Scans one directory of the card for D64/G64/D81 disk images, PRG files
+ *  and CRT cartridges, directories first. FatFs with long names; a name too
+ *  long for the entry falls back to its 8.3 alias, which opens the same
+ *  file.
  */
+#include "disk_loader.h"
 
-#include "board_config.h"
-#include "debug_log.h"
-
+#include <stdbool.h>
 #include <stdio.h>
-#include <string.h>
 #include <stdlib.h>
+#include <string.h>
 
-#include "fatfs/ff.h"
+#include "ff.h"
 
-//=============================================================================
-// Configuration
-//=============================================================================
-#if PICO_RP2350
-    #define MAX_DISK_IMAGES (100)
-#else
-    #if VIDEO_HDMI
-        #define MAX_DISK_IMAGES (40)
-    #else
-        #define MAX_DISK_IMAGES (80)
-    #endif
-#endif
-#define MAX_FILENAME_LEN    64
-#define DEFAULT_SCAN_PATH   "/c64"
-
-//=============================================================================
-// Disk Image Entry
-//=============================================================================
-
-typedef struct {
-    char name[MAX_FILENAME_LEN];
-    uint32_t size;
-    uint8_t type;  // 0=D64, 1=G64, 2=T64, 3=TAP, 4=PRG, 5=CRT, 6=D81, 7=DIR
-} disk_entry_t;
-
-//=============================================================================
-// State
-//=============================================================================
+#define MAX_DISK_IMAGES 100
+#define DEFAULT_SCAN_PATH "/c64"
 
 static struct {
     disk_entry_t entries[MAX_DISK_IMAGES];
     int count;
     bool initialized;
-} disk_loader; // sizeof(disk_loader) == 7208 (in case MAX_DISK_IMAGES=100)
+} disk_loader;   /* 7.2 KB */
 
-char current_scan_path[128] = DEFAULT_SCAN_PATH;
+static char current_scan_path[128] = DEFAULT_SCAN_PATH;
 
-//=============================================================================
-// File Type Detection
-//=============================================================================
-
-static int detect_file_type(const char *filename)
-{
+static int detect_file_type(const char *filename) {
     const char *ext = strrchr(filename, '.');
     if (!ext) return -1;
-
-    if (strcasecmp(ext, ".d64") == 0) return 0;
-    if (strcasecmp(ext, ".g64") == 0) return 1;
-    if (strcasecmp(ext, ".t64") == 0) return 2;
-    if (strcasecmp(ext, ".tap") == 0) return 3;
-    if (strcasecmp(ext, ".prg") == 0) return 4;
-    if (strcasecmp(ext, ".crt") == 0) return 5;
-    if (strcasecmp(ext, ".d81") == 0) return 6;
-
+    if (strcasecmp(ext, ".d64") == 0) return DISK_D64;
+    if (strcasecmp(ext, ".g64") == 0) return DISK_G64;
+    if (strcasecmp(ext, ".prg") == 0) return DISK_PRG;
+    if (strcasecmp(ext, ".crt") == 0) return DISK_CRT;
+    if (strcasecmp(ext, ".d81") == 0) return DISK_D81;
     return -1;
 }
 
-//=============================================================================
-// Public API
-//=============================================================================
-
-void disk_loader_init(void)
-{
-    memset(&disk_loader, 0, sizeof(disk_loader));
-    disk_loader.initialized = true;
-    strncpy(current_scan_path, DEFAULT_SCAN_PATH, sizeof(current_scan_path)-1);
-    MII_DEBUG_PRINTF("Disk loader initialized\n");
+const char *disk_loader_type_name(int type) {
+    static const char *const names[] = {"D64", "G64", "T64", "TAP", "PRG", "CRT", "D81", "DIR"};
+    return type >= 0 && type <= DISK_DIR ? names[type] : "?";
 }
 
-static int disk_entry_cmp(const void *a, const void *b)
-{
+void disk_loader_init(void) {
+    memset(&disk_loader, 0, sizeof(disk_loader));
+    disk_loader.initialized = true;
+    strncpy(current_scan_path, DEFAULT_SCAN_PATH, sizeof(current_scan_path) - 1);
+}
+
+static int disk_entry_cmp(const void *a, const void *b) {
     const disk_entry_t *ea = (const disk_entry_t *)a;
     const disk_entry_t *eb = (const disk_entry_t *)b;
-    // Directories first
-    if (ea->type == 7 && eb->type != 7) return -1;
-    if (ea->type != 7 && eb->type == 7) return 1;
-    // Same type: sort by name (case-insensitive)
+    if (ea->type == DISK_DIR && eb->type != DISK_DIR) return -1;
+    if (ea->type != DISK_DIR && eb->type == DISK_DIR) return 1;
     return strcasecmp(ea->name, eb->name);
 }
 
-int disk_loader_scan_dir(const char *path)
-{
-    if (!disk_loader.initialized) {
-        disk_loader_init();
-    }
-
+int disk_loader_scan_dir(const char *path) {
+    if (!disk_loader.initialized) disk_loader_init();
     if (path) {
-        strncpy(current_scan_path, path, sizeof(current_scan_path)-1);
-        current_scan_path[sizeof(current_scan_path)-1] = 0;
-    }    
+        strncpy(current_scan_path, path, sizeof(current_scan_path) - 1);
+        current_scan_path[sizeof(current_scan_path) - 1] = 0;
+    }
     disk_loader.count = 0;
 
-    DIR dir;
+    FFDIR dir;
     FILINFO fno;
-
-    // Try to open disk directory
     FRESULT fr = f_opendir(&dir, current_scan_path);
-    if (fr != FR_OK) {
-        return -fr;
-        MII_DEBUG_PRINTF("Failed to open directory for scanning\n");
-    }
-
-    MII_DEBUG_PRINTF("Scanning for disk images...\n");
+    if (fr != FR_OK) return -(int)fr;
 
     while (disk_loader.count < MAX_DISK_IMAGES) {
         fr = f_readdir(&dir, &fno);
-        if (fr != FR_OK || fno.fname[0] == 0) {
-            break;  // End of directory
-        }
-
+        if (fr != FR_OK || fno.fname[0] == 0) break;
+        if (fno.fattrib & AM_HID) continue;
         disk_entry_t *entry = &disk_loader.entries[disk_loader.count];
-
+        const char *name = strlen(fno.fname) >= MAX_FILENAME_LEN - 1 ? fno.altname : fno.fname;
         if (fno.fattrib & AM_DIR) {
-            strncpy(entry->name, strlen(fno.fname) >= MAX_FILENAME_LEN-1 ? fno.altname : fno.fname, MAX_FILENAME_LEN-1);
+            if (name[0] == '.') continue;
+            strncpy(entry->name, name, MAX_FILENAME_LEN - 1);
+            entry->name[MAX_FILENAME_LEN - 1] = 0;
             entry->size = 0;
-            entry->type = 7;
+            entry->type = DISK_DIR;
             disk_loader.count++;
             continue;
         }
-
-        // Check file type
         int type = detect_file_type(fno.fname);
-        if (type < 0) {
-            continue;
-        }
-
-
-        // Add to list
-        strncpy(entry->name, strlen(fno.fname) >= MAX_FILENAME_LEN-1 ? fno.altname : fno.fname, MAX_FILENAME_LEN - 1);
+        if (type < 0) continue;
+        strncpy(entry->name, name, MAX_FILENAME_LEN - 1);
+        entry->name[MAX_FILENAME_LEN - 1] = 0;
         entry->size = fno.fsize;
-        entry->type = type;
-
-        MII_DEBUG_PRINTF("  Found: %s (%lu bytes)\n", entry->name, (unsigned long)entry->size);
-
+        entry->type = (uint8_t)type;
         disk_loader.count++;
     }
-
     f_closedir(&dir);
 
-    // Sort entries: directories first, then by name (case-insensitive)
-    if (disk_loader.count > 1) {
-        qsort(disk_loader.entries,
-              disk_loader.count,
-              sizeof(disk_entry_t),
-              disk_entry_cmp);
-    }
-
-    MII_DEBUG_PRINTF("Found %d disk images\n", disk_loader.count);
+    if (disk_loader.count > 1)
+        qsort(disk_loader.entries, disk_loader.count, sizeof(disk_entry_t), disk_entry_cmp);
     return disk_loader.count;
 }
 
-void disk_loader_scan(void)
-{
-    disk_loader_scan_dir(current_scan_path);
-}
-
-int disk_loader_get_count(void)
-{
+int disk_loader_get_count(void) {
     return disk_loader.count;
 }
 
-const char *disk_loader_get_filename(int index)
-{
-    if (index < 0 || index >= disk_loader.count) {
-        return NULL;
-    }
-    return disk_loader.entries[index].name;
-}
-
-const disk_entry_t *disk_loader_get_entry(int index)
-{
-    if (index < 0 || index >= disk_loader.count)
-        return NULL;
+const disk_entry_t *disk_loader_get_entry(int index) {
+    if (index < 0 || index >= disk_loader.count) return NULL;
     return &disk_loader.entries[index];
 }
 
-const char *disk_loader_get_cwd(void)
-{
+const char *disk_loader_get_cwd(void) {
     return current_scan_path;
 }
 
-int disk_loader_delete(int index)
-{
+int disk_loader_delete(int index) {
     const disk_entry_t *e = disk_loader_get_entry(index);
-    if (!e)
-        return -1;
+    if (!e) return -1;
     char path[256];
     snprintf(path, sizeof(path), "%s/%s", current_scan_path, e->name);
     return f_unlink(path);
 }
 
-// Returns full path to disk image (static buffer - not thread safe)
-const char *disk_loader_get_path(int index)
-{
-    static char path_buffer[128];
-
-    if (index < 0 || index >= disk_loader.count) {
-        return NULL;
-    }
-
-    snprintf(path_buffer, sizeof(path_buffer), "%s/%s",
-             current_scan_path, disk_loader.entries[index].name);
-
+const char *disk_loader_get_path(int index) {
+    static char path_buffer[200];
+    if (index < 0 || index >= disk_loader.count) return NULL;
+    if (!strcmp(current_scan_path, "/"))
+        snprintf(path_buffer, sizeof(path_buffer), "/%s", disk_loader.entries[index].name);
+    else
+        snprintf(path_buffer, sizeof(path_buffer), "%s/%s", current_scan_path, disk_loader.entries[index].name);
     return path_buffer;
-}
-
-uint32_t disk_loader_get_size(int index)
-{
-    if (index < 0 || index >= disk_loader.count) {
-        return 0;
-    }
-    return disk_loader.entries[index].size;
-}
-
-int disk_loader_get_type(int index)
-{
-    if (index < 0 || index >= disk_loader.count) {
-        return -1;
-    }
-    return disk_loader.entries[index].type;
 }

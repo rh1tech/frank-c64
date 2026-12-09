@@ -43,6 +43,21 @@ public:
 
 #ifdef FRODO_SC
 	void EmulateCycle();
+
+	// FRANK C64: the per-cycle entry. EmulateCycle() plans, whenever it can
+	// prove the coming cycles change nothing but a running timer's count,
+	// how many of them it need not be called for (skip_left); this counts
+	// them off and catch_up() applies them the moment anything else looks
+	// at the chip. See CIA_SC.cpp, "Skipping cycles".
+	__attribute__((always_inline)) inline void EmulateCycleFast()
+	{
+		if (skip_left) {
+			--skip_left;
+		} else {
+			EmulateCycle();
+		}
+	}
+	void catch_up();
 #else
 	void EmulateLine(int cycles);
 #endif
@@ -117,6 +132,11 @@ protected:
 	uint8_t clear_ir_delay;	// Delay line for clearing IR bit in ICR
 	uint8_t irq_delay;		// Delay line for asserting IRQ
 	bool trigger_tb_bug;	// Flag: Timer B bug triggered
+
+	// FRANK C64: cycles EmulateCycle() has been excused from (see above)
+	uint16_t skip_left = 0;		// still to come
+	uint16_t skip_planned = 0;	// the length of the skip under way
+	void plan_skip();
 #endif
 };
 
@@ -255,6 +275,9 @@ inline void MOS6526::set_int_flag(uint8_t flag)
 
 inline void MOS6526::TriggerFlagLine()
 {
+#ifdef FRODO_SC
+	catch_up();
+#endif
 	set_int_flag(0x10);
 }
 

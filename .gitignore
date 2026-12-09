@@ -1,9 +1,7 @@
-# Build directory
+# Build directories (build.sh: one per variant)
 build/
-
-# FRANK Core 2: one build tree per half
-build-c2-master/
-build-c2-slave/
+build/*.cmake.log
+build-*/
 
 # Release builds
 release/
@@ -43,3 +41,8 @@ generated/
 *.tmp
 *.bak
 bin/
+
+# Local assistant configuration (as in the sibling repos)
+CLAUDE.md
+CLAUDE.local.md
+.mcp.json

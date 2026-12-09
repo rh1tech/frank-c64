@@ -1,5 +1,61 @@
 # Known issues
 
+## 0. The frank-sdk port (December 2026): first bench results on M2
+
+**Status: runs; the other boards are built, not yet run.**
+
+The move onto frank-sdk (its clocks, PSRAM, video, sound, storage, input and
+link in place of the built-in drivers; the C64-style welcome screen; the
+file browser and settings in frank-idtech1's shape; the SID rendered on
+core 1 on single-chip boards) ran on a FRANK M2 at 504 MHz on 2026-12-09,
+flashed and driven over the USB console, the picture through the capture
+stick:
+
+| Build (profiler on) | emulation per frame | core-1 SID render | fps |
+|---|---|---|---|
+| Lite, BASIC prompt | 2.3 ms | 7.9 ms (cycle-exact) | 50.2 |
+| Lite, Turrican II crack intro | 1.4 ms | 7.9 ms | 49.9 |
+| Accurate, BASIC prompt (as ported) | 19.8 ms | 0.5 ms (the cheaper oscillators) | 50.0 |
+| Accurate, BASIC, cycle-exact SID on core 1 (as ported) | 20.1 ms | 9.4 ms | 49.7 |
+| Accurate, BASIC, after the CIA and VIC fast paths | 16.3 ms | 8.1 ms (cycle-exact) | 50.1 |
+| Accurate, Turrican II intro, after | 17.1 ms | 8.1 ms | 49.9 |
+| Accurate, `pop.crt` (EasyFlash) | 19.5 ms | | 50.0: reaches its menu, the stable-raster slide that jams Lite |
+| Accurate, BASIC, after the CIA cycle skipping and the VIC/6510 inlining (docs/PERFORMANCE.md) | 10.3 ms | 8.1 ms | 50.2 |
+| Accurate, Turrican II intro / its loader, after | 9.5 ms / 8.9 ms | 8.1 ms | 49.7 |
+| Accurate, `pop.crt`, after | 9.3 ms | | 50.1 |
+
+Two things the first day's numbers taught:
+
+- **Core 1's load reaches core 0.** The two cores share the SRAM: a core 1
+  spinning on its flags cost core 0's interpreter 0.8 ms a frame (fixed:
+  it sleeps with `wfe` between the video interrupts, which wake it every
+  line), and a core 1 rendering the cycle-exact SID for 9 ms of the frame
+  costs another 0.3 ms. With the CIA skipping its cycles and the VIC and
+  6510 inlined into the loop (docs/PERFORMANCE.md) accurate mode uses
+  half the frame at 504 MHz, so it is the default there on the HSTX
+  boards, cycle-exact SID and all; the line-based core ships as the
+  `_lite` image.
+- **One clock paces the machine: the DAC's.** A frame ends when the output
+  has taken 882 samples (the clock when it has nothing left to take), and
+  the renderer's request is the real time since the last one, pulled
+  slowly towards a two-frame lead. Every other arrangement tried (pacing
+  on the ring's room, sizing the request from the backlog measured at the
+  end of emulation) either ran free at 170+ fps or starved the output;
+  and the reply had to carry every sample rendered, not only up to the
+  next request's size, or the jitter in the requests drained the ring.
+
+Sound through the I2S DAC and, after `~C audio hdmi~` and a `~RST~`, through
+HDMI (measured on the capture stick: not silent, 2.6 kHz peak in the intro
+tune); the warm restart came back with PSRAM. `PRINT 2+2` typed through
+`~C type~` printed 4; a D64 mounted and ran from the card.
+
+The UI was walked through on the board with keystrokes injected over the
+console (`~C key~`, `tools/keys.py`): the welcome, the file browser (load,
+mount, delete request, directories), every settings page, save, the reset
+request, typing into BASIC. Still to do: the core-1 render time under the
+heaviest $D418 digi players (11 ms of a 20 ms frame leaves less than a
+frame of slack in Lite); every other board; a USB keyboard (`hid` build).
+
 ## 1. C2 master hard-faults after ~1–2 minutes at the BASIC prompt
 
 **Status: open, pre-existing, not caused by the SID offload.**

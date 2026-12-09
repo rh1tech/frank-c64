@@ -1,5 +1,98 @@
 # Measured performance
 
+> The figures below were taken before the move onto frank-sdk (December
+> 2026): the same emulation core, but the built-in drivers, the SID on the
+> Next's slave only, and `cmake -DPROFILE=ON -DBOARD_VARIANT=C2`. Today's
+> build is `./build.sh M2 -DC64_PROFILE=ON` (or any board), the SID renders
+> on core 1 on every single-chip board, and the M2 board file clocks the
+> flash at 126 MHz and the PSRAM at 168 MHz at 504 MHz where the old build
+> had 66 and 166. The numbers want re-measuring; the reasoning stands.
+> First bench results of the new build: docs/KNOWN_ISSUES.md, item 0.
+
+## Accurate mode on a single chip: 19.8 ms to 10 ms
+
+M2 at 504 MHz, the SID on core 1, `-DC64_ACCURATE=ON -DC64_PROFILE=ON`,
+the frame as the on-screen profiler reports it. frank-sdk's PC sampler
+(`~C prof 23~`, 4096 samples, symbolised with nm and addr2line) said where
+the frame went, which was not where the headline suggested: the 6510 was
+14%, the two CIAs 30%, the VIC 42%.
+
+Three workloads, because they stress different chips: the BASIC prompt
+(the KERNAL's IRQ timer and the cursor), the Turrican II crack intro
+(sprites, a scroller with XSCROLL, the SID), and the few seconds before
+it while Turrican's loader and decruncher run with interrupts disabled
+and the timer still going.
+
+| Change | BASIC | loader | intro |
+|---|---|---|---|
+| as ported | 19.8 ms | | 19.8 ms |
+| CIA: the quiescent cycle returns at once; a plain counting cycle skips the branches | 17.3 | | 17.3 |
+| VIC: sprite X compared against a value set when MX is written, displayed sprites only | 16.9 | | 17.0 |
+| CIA: a counting timer A with nothing else pending returns before the IRQ tail | 16.1 | | 16.9 |
+| VIC: a cycle's eight pixels written as two words through a nibble table | 16.1 | | 16.9 |
+| the same with the cycle-exact SID on core 1 | 16.3 | 17.1 | 13.5 |
+| CIA: skipping cycles - a plain or quiescent CIA is not called again until its count nears zero or something touches it | 13.0 | 16.8 | 13.5 |
+| VIC: the per-cycle helpers forced inline (GCC had left each a call) | 12.1 | 16.0 | 12.1 |
+| VIC: the sprite latch looks up one byte per cycle; the shifter loaded by table expansion; XSCROLL folded into the word write; the frame loop keeps no cycle stamp | 11.9 | 15.7 | 11.4 |
+| CIA: the skip covers an interrupt held pending (interrupts disabled, the timer running) | 11.8 | 10.9 | 11.4 |
+| the hot chips and the loop as one translation unit, the VIC's and the 6510's cycle inlined into it | 10.9 | 10.0 | 10.5 |
+| 6510: the three interrupt delay lines shifted as one word; VIC: `draw_graphics` inlined | 10.3 | 9.4 | 10.0 |
+| 6510: the RAM read inline at every read; VIC: the vertical border check gated by a per-line flag | 10.3 | 8.9 | 9.5 |
+
+Every change is exact by construction: each fast path is taken only when
+the original code, walked under the same conditions, would have changed
+the same state the same way (the comments at each say which conditions),
+and the pixel path has a host test against the loops it replaced
+(`tests/vic_pixel_equiv.c`). On the board, after each step: the KERNAL's
+jiffy clock against the wall clock (`PRINT TI` twice, 10 s apart, through
+the keyboard matrix), Turrican II loading and reaching its intro, Prince of
+Persia's EasyFlash title reaching its menu, frames of the intro's logo
+band and scroller.
+
+### The CIA, by skipping cycles
+
+The two CIAs were 30% of the frame for doing, most cycles, nothing or
+`counter - 1`. `MOS6526::EmulateCycle()` now plans, at the end of a cycle,
+how many of the coming cycles it need not be called for: as long as both
+timers are idle, or a timer is plainly counting (started on Phi2,
+continuous, its count delay line full, no load pending) and not near zero,
+and the interrupt side is settled - nothing pending, or an interrupt the
+CPU already has while the program keeps IRQs masked. The loop counts those
+cycles off against an inline check (`EmulateCycleFast`), and `catch_up()`
+applies them (`counter -= k`, nothing else moves) before anything looks at
+the chip: a register read or write, the TOD tick, the FLAG line, a state
+restore. The state after `catch_up()` is, bit for bit, what the skipped
+calls would have left.
+
+### The VIC and the 6510, by inlining
+
+GCC at -O3 had left every helper of the VIC's 2000-line `EmulateCycle()`
+an out-of-line call, and the three chips' per-cycle entries themselves are
+calls from the frame loop, each with a prologue of callee-saved registers
+and its object's members reloaded. `src/rp2350/c64_core_sc.cpp` compiles
+the VIC, the 6510, the CIAs and the loop as one translation unit so the
+VIC's and the 6510's cycle inline into the loop (`C64_UNITY_CORE`, on by
+default; the CIAs stay calls, since most cycles skip them). The first
+attempt inlined the CIA's cycle too, which made its tiny wrapper an
+out-of-line function and lost the gain.
+
+What is left (the sampler, after): the loop's share is flat - the CIA
+skip check 2%, the VIC's switch, tail and sprite look-up 1% each, the
+6510's state switch 1%; the rest is the pacing wait. Half the frame is
+free at 504 MHz.
+
+The 1541's own 6502 (`C64_EMUL_1541_PROC`) does not fit in it yet: 10.3 ms
+at the prompt, where the drive idles, 22 ms (45 fps) while Turrican II
+loads through it, with the drive's CPU and its two VIAs stepped every
+cycle. The VIAs are the CIAs' story again - most cycles nothing happens -
+and that skip has not been written.
+
+Two things core 1 taught on the way: a core 1 spinning on its flags cost
+core 0 0.8 ms a frame (it sleeps with `wfe` between the video interrupts
+now), and a core 1 rendering the cycle-exact SID for 8 ms of the frame
+costs 0.2-0.3 ms. The SRAM is shared.
+
+
 Numbers from the on-screen profiler (`cmake -DPROFILE=ON`), read off the
 HDMI output. Every figure is microseconds of work per emulated frame,
 averaged over one second, on real hardware.

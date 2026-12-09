@@ -20,7 +20,7 @@
 #include "pico/stdlib.h"
 #include "hardware/clocks.h"
 
-#include "startscreen.h"
+#include "ui.h"
 
 /* ARMv8-M debug block. Addressed directly rather than through CMSIS so
  * this file does not depend on which core headers the SDK exposes. */
@@ -33,10 +33,8 @@
 #define DWT_CTRL_CYCCNTENA (1u << 0)
 #define DWT_UNLOCK_KEY    0xC5ACCE55u
 
-/* Palette index 253 is green, set by the start screen's
- * setup_demoscene_palette(). init_c64_palette() only fills 0..239, so
- * the overlay borrows a slot nothing else in the emulator uses. */
-#define PROF_OVERLAY_COLOR 253
+/* The UI's yellow: a palette entry the VIC never writes. */
+#define PROF_OVERLAY_COLOR U_VAL
 
 uint32_t prof_acc[PROF_COUNT];
 uint32_t prof_mark;
@@ -195,8 +193,8 @@ void prof_overlay(void)
     if (overlay_l0[0] == '\0') {
         return;
     }
-    startscreen_draw_string(2, 2, overlay_l0, PROF_OVERLAY_COLOR);
-    startscreen_draw_string(2, 12, overlay_l1, PROF_OVERLAY_COLOR);
+    ui_text(2, 2, overlay_l0, PROF_OVERLAY_COLOR);
+    ui_text(2, 12, overlay_l1, PROF_OVERLAY_COLOR);
 }
 
 #endif /* PROFILE_ENABLED */

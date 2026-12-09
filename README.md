@@ -1,276 +1,197 @@
 # FRANK C64
 
-Commodore 64 emulator for Raspberry Pi Pico 2 (RP2350) with HDMI/VGA output, SD card, and PS/2 keyboard.
+Commodore 64 emulator for the FRANK RP2350 boards, built on
+[frank-sdk](https://github.com/rh1tech/frank-sdk). Based on
+[Frodo 4](https://frodo.cebix.net/) by Christian Bauer.
 
-Based on [Frodo4](https://frodo.cebix.net/) by Christian Bauer — a portable Commodore 64 emulator.
+Two emulation cores: Frodo's line-based one, and the cycle-exact Frodo SC
+(accurate mode: raster splits, FLI, sprite multiplexers, the stable-raster
+loaders that jam a line-based emulator). The SID renders off the emulation
+core on every board: on the second RP2350 of FRANK Next, on core 1 of a
+single-chip board. Accurate mode is the default at 504 MHz on the Next and
+on the HSTX boards (10 ms of the 20 ms frame on an M2); the line-based core
+runs at 378 MHz, on the PIO-HDMI boards (M1, Z0), and as the `_lite` image.
 
-## Supported Boards
+## Boards
 
-This firmware is designed for the following RP2350-based boards with integrated HDMI, SD card, PS/2, and PSRAM:
+Every frank-sdk board with a picture. The board code (clocks, PSRAM, the
+console, hang recovery, video, sound, the microSD, USB, PS/2, NES pads, the
+link) is frank-sdk's: `frank-sdk/docs/boards/<board>.md` has each one's pins.
 
-- **[Murmulator](https://murmulator.ru)** — A compact retro-computing platform based on RP Pico 2, designed for emulators and classic games.
-- **[FRANK](https://rh1.tech/projects/frank?area=about)** — A versatile development board based on RP Pico 2, HDMI output, and extensive I/O options.
+| Target | Board | Video | Sound | Input | Core | SID |
+|---|---|---|---|---|---|---|
+| `M2` | FRANK M2 / Murmulator 2.0 pinout (FRANK, PGA, MegaFRANK, miniFRANK) | HDMI, DVI, VGA, composite | I2S DAC, PWM, HDMI | USB, PS/2, NES | **accurate** (HDMI, 504 MHz) | core 1 |
+| `M1` | Murmulator 1.x + Pico 2 | HDMI (PIO), DVI, VGA | I2S DAC, PWM, HDMI | USB, PS/2, NES | line | core 1 |
+| `NA` + `SL` | FRANK Next rev A (and FRANK Core 2), master + slave | HDMI, DVI | TLV320 (I2S), HDMI | USB | **accurate** | the slave |
+| `NB` + `SB` | FRANK Next rev B, master + slave | HDMI, DVI | TLV320 (I2S), HDMI | USB | **accurate** | the slave |
+| `FZ`§ | FRANK Z0 | HDMI, DVI | TLV320, PCM5122 HAT, HDMI | PIO-USB | line | core 1 |
+| `FN`§ | FRANK Nano | HDMI, DVI | HDMI | PIO-USB | line | core 1 |
+| `Z0` | Waveshare RP2350-PiZero | HDMI (PIO), DVI | PCM5122 HAT, I2S module, PWM, HDMI | USB / PIO-USB, PS/2, NES | line | core 1 |
+| `PC`§ | Olimex PICO-PC + Pico 2 | HDMI, DVI, VGA | PWM, HDMI | USB, PS/2, NES | line | core 1 |
+| `TW` | UKTailwind Pico Computer 3 (unstable in frank-sdk) | HDMI, DVI | PCM5102A, HDMI | USB, PS/2, NES | line | core 1 |
+| `OL`§ | Olimex RP2350pc | HDMI, DVI | ES8311, HDMI | USB | line | core 1 |
+| `AF`§ | Adafruit Fruit Jam | HDMI, DVI | TLV320, HDMI | PIO-USB | line | core 1 |
 
-Both boards provide all necessary peripherals out of the box—no additional wiring required.
+§ accurate at 504 MHz on HDMI, as the M2.
 
-## Features
-
-- Full Commodore 64 PAL emulation (50 Hz)
-- **HDMI video output** — Native 640x480 (320x240) via PIO
-- **VGA video output** — Native 640x480 (320x240) via PIO (active accent color resistor DAC)
-- 8MB QSPI PSRAM support for C64 RAM and disk images
-- SD card support for D64/D81 disk images
-- PS/2 and USB keyboard input
-- NES/SNES gamepad support (directly and via USB)
-- **I2S audio output** — High-quality SID emulation via external DAC
-- **PWM audio output** — SID emulation without external DAC (directly via GPIO)
-- Multiple CPU speed options: 378, 428 (VGA only), 504 MHz
+8 MB of PSRAM is needed for disk images (the GCR-encoded disk lives there)
+and cartridges; the machine itself runs from SRAM. RP2040 boards are not
+supported any more: frank-sdk is RP2350 only.
 
 ## Screenshots
 
-### Startup Screen
-Emulator boot screen showing system information and initialization status.
+### Welcome screen
+The machine's power-on screen, about this board: clocks, outputs, where the
+SID renders, the keys. Three seconds, or any key.
 
-![FRANK C64 Startup](screenshots/screen1.png)
+![Welcome](screenshots/screen1.png)
 
 ### Commodore 64 BASIC
-Classic Commodore 64 BASIC interpreter ready for input.
 
 ![Commodore 64 BASIC](screenshots/screen2.png)
 
-### Game: The Last Ninja
-Demonstrating full game compatibility with smooth C64 emulation.
+### Games
 
 ![The Last Ninja](screenshots/screen3.png)
-
-### Game: Prince of Persia
-Another classic title running at native C64 resolution and colors.
-
 ![Prince of Persia](screenshots/screen4.png)
-
-## Hardware Requirements
-
-- **Raspberry Pi Pico 2** (RP2350) or compatible board
-- **8MB QSPI PSRAM** (mandatory!)
-- **Video output** (choose one):
-  - **HDMI connector** — directly connected via 270Ω resistors (no encoder needed)
-  - **VGA connector** — accent color resistor DAC
-- **SD card module** (SPI mode)
-- **PS/2 or USB keyboard**
-- **Audio output** (choose one):
-  - **I2S DAC module** (e.g., TDA1387) — recommended for high-quality audio
-  - **PWM audio** — no external DAC needed, directly via GPIO pins
-
-### PSRAM Options
-
-FRANK C64 requires 8MB PSRAM to run. You can obtain PSRAM-equipped hardware in several ways:
-
-1. **Solder a PSRAM chip** on top of the Flash chip on a Pico 2 clone (SOP-8 flash chips are only available on clones, not the original Pico 2)
-2. **Build a [Nyx 2](https://rh1.tech/projects/nyx?area=nyx2)** — a DIY RP2350 board with integrated PSRAM
-3. **Purchase a [Pimoroni Pico Plus 2](https://shop.pimoroni.com/products/pimoroni-pico-plus-2?variant=42092668289107)** — a ready-made Pico 2 with 8MB PSRAM
-
-## Board Configurations
-
-Two GPIO layouts are supported: **M1** and **M2**. The PSRAM pin is auto-detected based on chip package:
-- **RP2350B**: GPIO47 (both M1 and M2)
-- **RP2350A**: GPIO19 (M1) or GPIO8 (M2)
-
-### HDMI (via 270Ω resistors)
-| Signal | M1 GPIO | M2 GPIO |
-|--------|---------|---------|
-| CLK-   | 6       | 12      |
-| CLK+   | 7       | 13      |
-| D0-    | 8       | 14      |
-| D0+    | 9       | 15      |
-| D1-    | 10      | 16      |
-| D1+    | 11      | 17      |
-| D2-    | 12      | 18      |
-| D2+    | 13      | 19      |
-
-### VGA (accent color resistor DAC)
-VGA uses the same base pins as HDMI. See Murmulator hardware documentation for resistor DAC wiring.
-
-### SD Card (SPI mode)
-| Signal  | M1 GPIO | M2 GPIO |
-|---------|---------|---------|
-| CLK     | 2       | 6       |
-| CMD     | 3       | 7       |
-| DAT0    | 4       | 4       |
-| DAT3/CS | 5       | 5       |
-
-### PS/2 Keyboard
-| Signal | M1 GPIO | M2 GPIO |
-|--------|---------|---------|
-| CLK    | 0       | 2       |
-| DATA   | 1       | 3       |
-
-### NES/SNES Gamepad
-| Signal | M1 GPIO | M2 GPIO |
-|--------|---------|---------|
-| CLK    | 14      | 20      |
-| LATCH  | 15      | 21      |
-| DATA   | 16      | 22      |
-
-### I2S Audio
-| Signal | M1 GPIO | M2 GPIO |
-|--------|---------|---------|
-| DATA   | 26      | 9       |
-| BCLK   | 27      | 10      |
-| LRCLK  | 28      | 11      |
-
-### PWM Audio
-| Signal | M1 GPIO | M2 GPIO |
-|--------|---------|---------|
-| RIGHT  | 26      | 10      |
-| LEFT   | 27      | 11      |
 
 ## Building
 
-### Prerequisites
-
-1. Install the [Raspberry Pi Pico SDK](https://github.com/raspberrypi/pico-sdk) (version 2.0+)
-2. Set environment variable: `export PICO_SDK_PATH=/path/to/pico-sdk`
-3. Install ARM GCC toolchain
-
-### Build Steps
-
-```bash
-# Clone the repository with submodules
+```sh
 git clone --recursive https://github.com/rh1tech/frank-c64.git
 cd frank-c64
-
-# Or if already cloned, initialize submodules
-git submodule update --init --recursive
-
-# Build using the build script (development build with USB serial debug)
-./build.sh
-
-# Or build manually with CMake
-mkdir build && cd build
-cmake -DPICO_PLATFORM=rp2350 \
-      -DBOARD_VARIANT=M1 \
-      -DVIDEO_TYPE=VGA \
-      -DAUDIO_TYPE=PWM \
-      -DCPU_SPEED=378 ..
-make -j$(nproc)
+./build.sh M2 hid                      # the release build: USB is the keyboard/gamepad host
+./build.sh M2                          # the bench build: the USB CDC console (~BOOT~, ~C help~)
+./build.sh M2 hid -DFRANK_VIDEO_OUT=vga
+./build.sh M2 -DC64_ACCURATE=OFF       # the line-based core instead of the cycle-exact one
+./build.sh NA hid && ./build.sh SL     # both halves of FRANK Next, at one clock
+./release.sh                           # every board, output and clock into release/
 ```
 
-### Release Builds
+`build.sh` puts each variant in its own directory under `build/`; the image
+is `<board>_frank-c64_<output>_<MHz>.uf2` (the slave's
+`<board>_frank-c64-sid_<MHz>.uf2`). It needs the Pico SDK 2.2 at
+`PICO_SDK_PATH` (or `~/pico/pico-sdk`), CMake, Ninja and the ARM GCC toolchain.
 
-To build all firmware variants with version numbering and USB HID enabled:
+Options (cmake `-D...`):
 
-```bash
-./release.sh
-```
-
-This creates versioned firmware archives in the `release/` directory:
-
-- `frank-c64_m1_X_XX.zip` — All M1 board variants
-- `frank-c64_m2_X_XX.zip` — All M2 board variants
-
-Each archive contains firmware for all combinations:
-- **Video**: VGA, HDMI
-- **Audio**: I2S, PWM
-- **CPU Speed**: 378, 428 (VGA only), 504 MHz
-
-Filename format: `frank-c64_mX_video_audio_speedmhz_version.uf2`
-
-Example: `frank-c64_m1_vga_pwm_378mhz_1_02.uf2`
+| Option | Default | What |
+|---|---|---|
+| `FRANK_BOARD` | `M2` | the board, above |
+| `FRANK_VIDEO_OUT` | `hdmi` | `hdmi`, `vga` (M1, M2, PC), `composite` (M2) |
+| `FRANK_HDMI_BACKEND` | the board's | `murm`: plain DVI over PIO, for older DVI monitors (no HDMI sound) |
+| `FRANK_CONSOLE` | `none` on M1/M2/PC, `uart` on NA/NB/TW/OL, `usb` elsewhere | `usb` takes the native port from the keyboard (the bench build) |
+| `C64_OVERCLOCK` | `ON` | 504 MHz; `OFF`: 378 MHz (252 where PIO HDMI needs it) |
+| `C64_ACCURATE` | `ON` on NA/NB and at 504 MHz on HDMI over HSTX, else `OFF` | Frodo SC: cycle-exact CPU, VIC-II, CIAs and 1541 |
+| `C64_SID_OFFLOAD` | `link` on NA/NB, else `core1` | where the SID renders; `none` keeps it on the emulation core (the A/B control) |
+| `C64_SID_CYCLE_EXACT` | `ON` at 378 MHz and above | the offloaded SID's oscillators at the SID clock |
+| `C64_EMUL_1541_PROC` | `OFF` | the 1541's own 6502 against the GCR image (fastloaders) |
+| `C64_SRAM_HOT_PATH` | `ON` | the hot emulation path in SRAM (`memmap_c64.ld`) |
+| `C64_UNITY_CORE` | `ON` | accurate mode: the VIC, the 6510, the CIAs and the cycle loop compiled as one unit, the chips' cycle inlined into the loop |
+| `C64_PROFILE` | `OFF` | the per-subsystem frame profiler (needs a console) |
 
 ### Flashing
 
-```bash
-# With device in BOOTSEL mode:
-picotool load build/frank-c64.uf2
-
-# Or with device running:
-picotool load -f build/frank-c64.uf2
-
-# Or use the flash script:
-./flash.sh
+```sh
+./flash.sh M2                          # ~BOOT~ over the console and picotool by serial (frank-sdk's bench),
+                                       # else picotool with the board in BOOTSEL
 ```
 
-## SD Card Setup
+Both halves of FRANK Next must run the same clock: the master checks the
+slave's at HELLO and refuses a mismatch (the machine then runs silent).
 
-1. Format an SD card as FAT32
-2. Create a `c64` folder in the root
-3. Copy your D64 or D81 disk images to the `c64` folder
+## SD card
 
-## Keyboard Mapping
+FAT32 or exFAT. Disk images and programs go in `/c64` (any directory works:
+the file browser remembers where it was). D64, G64 and D81 disk images, PRG
+files and CRT cartridges (EasyFlash included).
 
-The keyboard layout uses VICE-style positional mapping:
+The settings live in `frank-c64.ini` at the card's root, written by the
+settings window: the sound output and volume, the SID model, the palette,
+the joystick port, the CPU and PSRAM clocks, a file to load at boot.
+
+## Keys
+
+VICE's positional layout:
 
 ```
-PC:  ` 1 2 3 4 5 6 7 8 9 0 - =
-C64: <- 1 2 3 4 5 6 7 8 9 0 + -
-
-PC:  Q W E R T Y U I O P [ ]
-C64: Q W E R T Y U I O P @ *
-
-PC:  A S D F G H J K L ; '
-C64: A S D F G H J K L : ;
-
-PC:  Z X C V B N M , . /
-C64: Z X C V B N M , . /
+PC:  ` 1 2 3 4 5 6 7 8 9 0 - =        PC:  Q W E R T Y U I O P [ ]
+C64: <- 1 2 3 4 5 6 7 8 9 0 + -       C64: Q W E R T Y U I O P @ *
+PC:  A S D F G H J K L ; '            PC:  Z X C V B N M , . /
+C64: A S D F G H J K L : ;            C64: Z X C V B N M , . /
 ```
 
-### Special Keys
+| PC key | C64 key |
+|---|---|
+| Esc | RUN/STOP |
+| Tab, left Ctrl | CTRL |
+| left Alt | C= |
+| Backspace, Delete | INS/DEL (Insert: INST) |
+| Home / End | CLR/HOME / the pound sign |
+| Page Up / Page Down, \ | the up arrow / = |
+| Caps Lock | SHIFT LOCK |
+| F1-F8 | F1-F8 |
 
-| PC Key      | C64 Key        |
-|-------------|----------------|
-| Esc         | RUN/STOP       |
-| Backspace   | INS/DEL        |
-| Return      | RETURN         |
-| Shift       | SHIFT          |
-| Caps Lock   | SHIFT LOCK     |
-| Tab         | CTRL           |
-| L-Ctrl      | CTRL           |
-| L-Alt       | C= (Commodore) |
-| \           | ^ (up arrow)   |
-| Home        | CLR/HOME       |
-| End         | £ (pound)      |
+| Key | Function |
+|---|---|
+| F9 | swap the joystick port (1/2) |
+| F10, or Select+Start on a pad | the file browser |
+| F11 | RESTORE (NMI) |
+| F12 | the settings |
+| Ctrl+Alt+Del | reset the C64 |
+| cursor keys, right Ctrl / right Alt | joystick (a setting: off, they are the CRSR keys) |
 
-### Function Keys and System Hotkeys
+USB and NES/SNES pads are joysticks; the first pad and the cursor keys drive
+the port chosen with F9 (port 2 by default), the second pad the other.
 
-| PC Key        | Function           |
-|---------------|--------------------|
-| F1-F8         | C64 F1-F8          |
-| F9            | Swap joystick port |
-| F10           | Disk selector UI   |
-| F11           | RESTORE (NMI)      |
-| Ctrl+Alt+Del  | Reset C64          |
+### The file browser (F10)
 
-### Joystick Emulation
+Enter opens a directory or loads a file (a PRG runs, a disk is mounted and
+`LOAD"*",8,1` typed, a cartridge is inserted and the machine reset); M
+mounts a disk without loading; Backspace goes up; Delete deletes, after a
+request; Esc closes.
 
-Arrow keys can be used for joystick control (active on port 2 by default):
+### The settings (F12)
 
-| Key           | Joystick Action |
-|---------------|-----------------|
-| Arrow Up      | Up              |
-| Arrow Down    | Down            |
-| Arrow Left    | Left            |
-| Arrow Right   | Right           |
-| R-Ctrl        | Fire            |
-| R-Alt         | Fire            |
+Audio (device, volume, SID model), Video (palette), Input (joystick port,
+cursor keys), Drive (eject, remove the cartridge), System (CPU and PSRAM
+clocks from the next start, the file to load at boot, a restart), Save
+settings, Reset C64. A clock that fails to boot comes back to the build's
+by itself.
 
-Press **F9** to swap between joystick port 1 and port 2.
+### The console (the bench build)
+
+frank-sdk's protocol on the USB CDC port: `~BOOT~` reboots into BOOTSEL,
+`~C help~` lists the commands. The emulator's own: `load PATH`, `mount PATH`,
+`type TEXT` (into the keyboard buffer), `key f10 down*3 enter` (keystrokes,
+through the keyboard's own path: the UI and the C64 alike), `reset`, `stat`,
+`sid`, `files`, `audio`. `tools/keys.py` drives a session from the bench and
+grabs frames of the picture through the capture stick.
+
+## Accuracy and performance
+
+- [docs/ACCURACY.md](docs/ACCURACY.md) — accurate mode against VICE, and what does not discriminate
+- [docs/PERFORMANCE.md](docs/PERFORMANCE.md) — measured frame budgets, the SRAM relocation, the scan-out
+- [docs/C2_SID_SPLIT.md](docs/C2_SID_SPLIT.md) — the SID seam: why it is at the frame, not at $D400
+- [docs/KNOWN_ISSUES.md](docs/KNOWN_ISSUES.md)
 
 ## License
 
 GNU General Public License v2 or later. See [LICENSE](LICENSE) for details.
 
 This project is based on:
-- [Frodo4](https://frodo.cebix.net/) by Christian Bauer — Portable Commodore 64 emulator
+- [Frodo 4](https://frodo.cebix.net/) by Christian Bauer — portable Commodore 64 emulator
+- [frank-sdk](https://github.com/rh1tech/frank-sdk) (MIT) — the FRANK boards' platform and drivers
 
 ## Authors
 
 - Mikhail Matveev <<xtreme@rh1.tech>>
-- [DnCraptor](https://github.com/dncraptor/) — VGA driver, PWM audio, build system improvements
+- [DnCraptor](https://github.com/dncraptor/) — the earlier VGA driver, PWM audio and build system work
 
 ## Acknowledgments
 
 - Christian Bauer for the original Frodo C64 emulator
-- The [VICE](https://vice-emu.sourceforge.io/) team for VIC-II implementation reference
+- The [VICE](https://vice-emu.sourceforge.io/) team for the VIC-II implementation reference
 - [xrip](https://github.com/xrip) and [DnCraptor](https://github.com/dncraptor/) for drivers and code contributions
 - The [Murmulator community](https://murmulator.ru) for hardware designs and software support
 - The Raspberry Pi foundation for the RP2350 and Pico SDK

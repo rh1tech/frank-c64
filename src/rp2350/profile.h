@@ -9,7 +9,7 @@
  *  the Free Software Foundation; either version 2 of the License, or
  *  (at your option) any later version.
  *
- *  Compiled to nothing unless PROFILE_ENABLED is 1 (cmake -DPROFILE=ON).
+ *  Compiled to nothing unless PROFILE_ENABLED is 1 (cmake -DC64_PROFILE=ON).
  *
  *  The instrument is the Cortex-M33 DWT cycle counter, not the 1 us
  *  system timer: a raster line costs a few microseconds of host time, so
@@ -21,10 +21,8 @@
  *  boundary to `id` and re-stamps - one counter read per boundary instead
  *  of two, and no way to leave a bucket open.
  *
- *  Output goes to whichever stdio backend the build enabled. With
- *  USB_HID_ENABLED=ON the USB port is a host and CDC is gone, so a
- *  profiling build wants either -DUSB_HID_ENABLED=OFF (console over CDC)
- *  or -DUART_ENABLED=ON (console over UART0).
+ *  Output goes to frank-sdk's console: a profiling build wants
+ *  -DFRANK_CONSOLE=usb (the bench build) or the board's UART.
  */
 
 #ifndef PROFILE_H

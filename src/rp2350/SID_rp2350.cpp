@@ -61,7 +61,7 @@ enum {
 // tests/sid_env_test.c
 #include "../sid_env.h"
 
-#if C2_SID_LINK
+#if C64_SID_OFFLOAD
 // Defined in sid_link.cpp: the renderer that ships writes to the slave
 // instead of turning them into samples.
 class SIDRenderer;
@@ -88,10 +88,16 @@ constexpr uint32_t SID_FREQ = 985248;       // SID frequency (PAL)
 constexpr size_t SAMPLE_BUF_SIZE = TOTAL_RASTERS * 2;  // Double buffered
 
 // External I2S interface (from sid_i2s.cpp)
-extern "C" {
-    void sid_add_sample(int16_t left, int16_t right);
-    int sid_get_buffer_fill(void);
-}
+// The renderer's sink: the output ring (audio.c) on the emulation core,
+// the reply buffer (sid_render.cpp) when the SID renders elsewhere.
+extern "C" void sid_renderer_output(int16_t left, int16_t right);
+
+// Which renderer open_close_renderer() makes next: the recorder that ships
+// writes to the offloaded renderer (the emulator's own SID), or the
+// DigitalRenderer itself (the offloaded renderer's MOS6581, sid_render.cpp:
+// on core 1 both live in this one image). Toggled on core 0 at init only.
+extern "C" bool sid_make_local_renderer;
+bool sid_make_local_renderer = !C64_SID_OFFLOAD;
 
 // Structure for one voice
 struct DRVoice {
@@ -445,15 +451,18 @@ void MOS6581::open_close_renderer(int old_type, int new_type)
     delete the_renderer;
 
     if (new_type == SIDTYPE_DIGITAL_6581 || new_type == SIDTYPE_DIGITAL_8580) {
-#if C2_SID_LINK
-        // On FRANK Core 2 the renderer lives on the slave. This one
-        // captures writes and ships them; the loop below, which replays
-        // all 25 registers into a freshly created renderer, is what
-        // seeds the slave's state after a SID type change.
-        the_renderer = sid_link_create_renderer(this);
-#else
-        the_renderer = new DigitalRenderer(this);
+#if C64_SID_OFFLOAD
+        // The renderer lives on the slave or on core 1. This one captures
+        // writes and ships them; the loop below, which replays all 25
+        // registers into a freshly created renderer, is what seeds the
+        // other side's state after a SID type change.
+        if (!sid_make_local_renderer) {
+            the_renderer = sid_link_create_renderer(this);
+        } else
 #endif
+        {
+            the_renderer = new DigitalRenderer(this);
+        }
     } else {
         the_renderer = nullptr;
     }
@@ -1125,6 +1134,6 @@ void DigitalRenderer::calc_samples(int count)
 #endif
 
         // Output to I2S (stereo, same on both channels)
-        sid_add_sample(sample, sample);
+        sid_renderer_output(sample, sample);
     }
 }

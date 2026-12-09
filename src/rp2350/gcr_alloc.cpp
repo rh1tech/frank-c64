@@ -17,7 +17,7 @@
 
 #ifdef PSRAM_MAX_FREQ_MHZ
 extern "C" {
-#include "psram_allocator.h"
+void *psram_malloc(size_t size);   /* psram_compat.c */
 }
 #endif
 

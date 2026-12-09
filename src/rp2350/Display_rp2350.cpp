@@ -9,7 +9,7 @@
  *  the Free Software Foundation; either version 2 of the License, or
  *  (at your option) any later version.
  *
- *  Implements Display class using HDMI output.
+ *  Implements the Display class on frank-sdk's video output (video.c).
  */
 
 #include "Display_rp2350.h"
@@ -18,57 +18,10 @@
 extern "C" {
 #include "debug_log.h"
 #include "pico/stdlib.h"
-#include "HDMI.h"
-
-// Input functions
-void input_rp2350_poll(uint8_t *key_matrix, uint8_t *rev_matrix, uint8_t *joystick);
-
-// Disk UI functions
-bool disk_ui_is_visible(void);
+#include "video.h"
 }
 
 #include <cstring>
-
-// C64 Pepto color palette (same as frank-c64)
-static const uint32_t pepto_palette[16] = {
-    0xFF000000,  // 0 Black
-    0xFFFFFFFF,  // 1 White
-    0xFF68372B,  // 2 Red
-    0xFF70A4B2,  // 3 Cyan
-    0xFF6F3D86,  // 4 Purple
-    0xFF588D43,  // 5 Green
-    0xFF352879,  // 6 Blue
-    0xFFB8C76F,  // 7 Yellow
-    0xFF6F4F25,  // 8 Orange
-    0xFF433900,  // 9 Brown
-    0xFF9A6759,  // 10 Light Red
-    0xFF444444,  // 11 Dark Grey
-    0xFF6C6C6C,  // 12 Grey
-    0xFF9AD284,  // 13 Light Green
-    0xFF6C5EB5,  // 14 Light Blue
-    0xFF959595,  // 15 Light Grey
-};
-
-// Colodore palette (alternative)
-static const uint32_t colodore_palette[16] = {
-    0xFF000000,  // 0 Black
-    0xFFFFFFFF,  // 1 White
-    0xFF813338,  // 2 Red
-    0xFF75CEC8,  // 3 Cyan
-    0xFF8E3C97,  // 4 Purple
-    0xFF56AC4D,  // 5 Green
-    0xFF2E2C9B,  // 6 Blue
-    0xFFEDF171,  // 7 Yellow
-    0xFF8E5029,  // 8 Orange
-    0xFF553800,  // 9 Brown
-    0xFFC46C71,  // 10 Light Red
-    0xFF4A4A4A,  // 11 Dark Grey
-    0xFF7B7B7B,  // 12 Grey
-    0xFFA9FF9F,  // 13 Light Green
-    0xFF706DEB,  // 14 Light Blue
-    0xFFB2B2B2,  // 15 Light Grey
-};
-
 
 /*
  *  Constructor
@@ -81,11 +34,8 @@ static uint8_t* led_state = (uint8_t*)&__led_state; // Drive LED states
 // (drivers/HDMI.c copy_scanline). DISPLAY_X and C64_CROP_LEFT are both
 // multiples of 4, so every line start stays aligned once the base is.
 alignas(4) uint8_t g_pixels[DISPLAY_X * DISPLAY_Y];
-// Source: VIC buffer (384x272, 8-bit indexed color)
-// Dest: HDMI framebuffer (320x240, 8-bit indexed color)
-extern "C" uint8_t* __not_in_flash() graphics_get_buffer_line(int y) {
-    return g_pixels + C64_CROP_LEFT + (y + C64_CROP_TOP) * DISPLAY_X;
-}
+// frank-sdk's video output reads the visible 320x240 window of it straight
+// from here (video.c): nothing is copied.
 
 Display::Display(C64 * c64)
     : the_c64(c64), next_note(0), num_locked(false)
@@ -128,17 +78,7 @@ Display::~Display()
 
 void Display::init_colors(int palette_prefs)
 {
-    const uint32_t *src_palette;
-
-    if (palette_prefs == PALETTE_COLODORE) {
-        src_palette = colodore_palette;
-    } else {
-        src_palette = pepto_palette;
-    }
-
-    for (int i = 0; i < 16; i++) {
-        palette[i] = src_palette[i];
-    }
+    video_set_c64_palette(palette_prefs == PALETTE_COLODORE ? 1 : 0);
 }
 
 
@@ -342,8 +282,11 @@ void Display::ShowNotification(std::string s)
 
 void Display::PollKeyboard(uint8_t *key_matrix, uint8_t *rev_matrix, uint8_t *joystick)
 {
-    // Call the RP2350 input handler
-    input_rp2350_poll(key_matrix, rev_matrix, joystick);
+    // The run loop (C64_rp2350.cpp) reads the input layer itself, both
+    // joystick ports at once; nothing comes this way.
+    (void)key_matrix;
+    (void)rev_matrix;
+    (void)joystick;
 }
 
 

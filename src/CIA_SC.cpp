@@ -74,6 +74,8 @@ void MOS6526::Reset()
 	clear_ir_delay = 0;
 	irq_delay = 0;
 	trigger_tb_bug = false;
+
+	skip_left = skip_planned = 0;
 }
 
 void MOS6526_1::Reset()
@@ -107,6 +109,8 @@ void MOS6526_2::Reset()
 
 void MOS6526::GetState(MOS6526State * s) const
 {
+	const_cast<MOS6526 *>(this)->catch_up();
+
 	s->pra = pra;
 	s->prb = prb;
 	s->ddra = ddra;
@@ -170,6 +174,8 @@ void MOS6526::GetState(MOS6526State * s) const
 
 void MOS6526::SetState(const MOS6526State * s)
 {
+	skip_left = skip_planned = 0;	// the skipped cycles belong to the state being replaced
+
 	pra = s->pra;
 	prb = s->prb;
 	ddra = s->ddra;
@@ -271,6 +277,8 @@ uint8_t MOS6526::timer_on_pb(uint8_t byte) const
 
 uint8_t MOS6526_1::ReadRegister(uint8_t reg)
 {
+	catch_up();
+
 	switch (reg) {
 		case 0: {	// Port A: Handle keyboard and joysticks
 			uint8_t ret = PAOut(), tst = PBOut() & Joystick1;
@@ -314,6 +322,8 @@ uint8_t MOS6526_1::ReadRegister(uint8_t reg)
 
 uint8_t MOS6526_2::ReadRegister(uint8_t reg)
 {
+	catch_up();
+
 	switch (reg) {
 		case 0: {	// Port A: IEC
 			uint8_t in = ((the_cpu_1541->CalcIECLines() & 0x30) << 2)	// DATA and CLK from bus
@@ -347,6 +357,7 @@ inline void MOS6526_1::check_lp()
 
 void MOS6526_1::WriteRegister(uint8_t reg, uint8_t byte)
 {
+	catch_up();
 	write_register(reg, byte);
 
 	switch (reg) {
@@ -379,6 +390,7 @@ inline void MOS6526_2::write_pa(uint8_t inv_out)
 
 void MOS6526_2::WriteRegister(uint8_t reg, uint8_t byte)
 {
+	catch_up();
 	write_register(reg, byte);
 
 	switch (reg) {
@@ -431,9 +443,136 @@ void MOS6526::emulate_timer(Timer & t, uint8_t & cr, bool input)
 	}
 }
 
+/*
+ *  FRANK C64: skipping cycles
+ *
+ *  Most CIA cycles are one of two kinds. Quiescent: both timers idle, the
+ *  delay lines empty, no interrupt pending - EmulateCycle() would change
+ *  nothing at all. Plain counting: a timer started on Phi2 in continuous
+ *  mode, its count delay line full (0xff), one-shot line empty, no load
+ *  pending and the count not about to reach zero - the only effect of the
+ *  cycle is counter - 1. Either way the cycle's outcome is known in
+ *  advance, and so is the outcome of every following cycle until the
+ *  count gets near zero or something outside the chip intervenes: the CPU
+ *  reading or writing a register, the TOD tick (its alarm can raise an
+ *  interrupt), the FLAG line, a state restore.
+ *
+ *  So EmulateCycle() plans how many cycles it can be excused from
+ *  (plan_skip), EmulateCycleFast() in CIA.h counts them off without
+ *  calling it, and catch_up() applies the elapsed ones - counter -= k for
+ *  the running timers, nothing else moves - before anything looks at the
+ *  chip or alters it. The emulation is exact by construction: the state
+ *  after catch_up() is, bit for bit, what k calls of EmulateCycle() would
+ *  have produced. Measured on the RP2350 it takes the two CIAs from a
+ *  quarter of an accurate-mode frame to the cost of a counter decrement
+ *  (docs/PERFORMANCE.md).
+ */
+
+void MOS6526::catch_up()
+{
+	if (skip_planned == 0) {
+		return;
+	}
+	unsigned k = skip_planned - skip_left;
+	skip_planned = skip_left = 0;
+	if (k == 0) {
+		return;
+	}
+	if (! ta.idle) {
+		ta.counter -= k;
+	}
+	if (! tb.idle) {
+		tb.counter -= k;
+	}
+}
+
+// Plan a skip from the state at the end of a cycle. The interrupt side
+// must be settled one of two ways: nothing pending and the delay lines
+// empty; or an interrupt pending that the CPU already has (IR set, both
+// lines saturated at 0xfe after the shift - the program runs with
+// interrupts disabled and the timer keeps going, the KERNAL's IRQ timer
+// under a loader), where each cycle only repeats itself: sets the lines'
+// bit 0, sets IR again, asserts the line the CPU already sees
+// (TriggerCIAIRQ does nothing more while it is asserted). No timer B
+// bug may be waiting either way.
+void MOS6526::plan_skip()
+{
+	if (trigger_tb_bug || clear_ir_delay != 0) {
+		return;
+	}
+	if (icr & int_mask) {
+		if ((icr & 0x80) == 0 || set_ir_delay != 0xfe || irq_delay != 0xfe) {
+			return;
+		}
+	} else if ((set_ir_delay | irq_delay) != 0) {
+		return;
+	}
+
+	unsigned k = 0xffff;	// quiescent: until something happens
+
+	if (! ta.idle) {
+		if ((cra & 0x29) != 0x01 || ta.load_delay != 0 || ta.count_delay != 0xff
+		 || ta.oneshot_delay != 0 || ta.output || ta.counter < 3) {
+			return;
+		}
+		k = ta.counter - 2;	// stop with the count at 2: the next cycle is still a plain one
+	}
+	if (! tb.idle) {
+		if ((crb & 0x69) != 0x01 || tb.load_delay != 0 || tb.count_delay != 0xff
+		 || tb.oneshot_delay != 0 || tb.output || tb.counter < 3) {
+			return;
+		}
+		if (tb.counter - 2u < k) {
+			k = tb.counter - 2;
+		}
+	}
+	skip_left = skip_planned = k;
+}
+
 void MOS6526::EmulateCycle()
 {
+	catch_up();	// the cycles skipped before this one, if the caller counted them off
+
+	// FRANK C64: the quiescent cycle, which is most of them for CIA 2.
+	// With both timers idle, every delay line empty, no interrupt pending
+	// and no timer B bug to apply, the code below changes nothing: each of
+	// its branches is off and the shifts move zeros. Measured on the RP2350
+	// the full walk cost a quarter of an accurate-mode frame for the two
+	// CIAs together (docs/PERFORMANCE.md), so it is skipped when it would
+	// do nothing - exactly nothing, which is what makes this safe - and
+	// so are the cycles after it, until something happens (plan_skip).
+	if (ta.idle && tb.idle && !trigger_tb_bug
+	 && (set_ir_delay | clear_ir_delay | irq_delay) == 0
+	 && (icr & int_mask) == 0) {
+		plan_skip();
+		return;
+	}
+
 	if (! ta.idle) {
+
+		// FRANK C64: a plain counting cycle, which is most of a running
+		// timer's life: started, counting Phi2, continuous, no load pending,
+		// the count delay line already running, and not about to reach
+		// zero. The original path below, taken with these conditions,
+		// shifts the delay lines, decrements the counter and finds no end
+		// condition; this does the same without walking the branches.
+		if ((cra & 0x29) == 0x01 && ta.counter > 1 && ta.load_delay == 0
+		 && (ta.count_delay & 0x06) == 0x06) {
+			ta.count_delay = (uint8_t)((ta.count_delay << 1) | 1);
+			ta.oneshot_delay <<= 1;
+			--ta.counter;
+			ta.output = false;
+			// ...and with timer B idle, the delay lines empty and no
+			// interrupt pending, the rest of this function would only
+			// shift zeros (the KERNAL's IRQ timer, most cycles of most
+			// programs): done.
+			if (tb.idle && !trigger_tb_bug
+			 && (set_ir_delay | clear_ir_delay | irq_delay) == 0
+			 && (icr & int_mask) == 0) {
+				plan_skip();
+				return;
+			}
+		} else {
 
 		// Shift timer A delay lines
 		ta.count_delay <<= 1;
@@ -466,6 +605,7 @@ void MOS6526::EmulateCycle()
 		if ((ta.count_delay | ta.load_delay) == 0) {
 			ta.idle = true;
 		}
+		}	// FRANK C64: end of the full path
 	}
 
 	bool tb_bug = false;
@@ -475,6 +615,16 @@ void MOS6526::EmulateCycle()
 	}
 
 	if (! tb.idle) {
+
+		// FRANK C64: the plain counting cycle, as for timer A (counting Phi2:
+		// bits 5-6 of CRB clear)
+		if ((crb & 0x69) == 0x01 && tb.counter > 1 && tb.load_delay == 0
+		 && (tb.count_delay & 0x06) == 0x06) {
+			tb.count_delay = (uint8_t)((tb.count_delay << 1) | 1);
+			tb.oneshot_delay <<= 1;
+			--tb.counter;
+			tb.output = false;
+		} else {
 
 		// Shift timer B delay lines
 		tb.count_delay <<= 1;
@@ -507,6 +657,7 @@ void MOS6526::EmulateCycle()
 		if ((tb.count_delay | tb.load_delay) == 0) {
 			tb.idle = true;
 		}
+		}	// FRANK C64: end of the full path
 	}
 
 	// Update IRQ status
@@ -530,6 +681,10 @@ void MOS6526::EmulateCycle()
 	set_ir_delay <<= 1;
 	clear_ir_delay <<= 1;
 	irq_delay <<= 1;
+
+	// FRANK C64: both timers plainly counting, or only timer B, or an
+	// interrupt held pending - the coming cycles are known as well
+	plan_skip();
 }
 
 
@@ -539,6 +694,8 @@ void MOS6526::EmulateCycle()
 
 void MOS6526::CountTOD()
 {
+	catch_up();	// the alarm may raise an interrupt: the next cycle must run
+
 	if (tod_halted)
 		return;
 

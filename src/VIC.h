@@ -73,6 +73,13 @@ public:
 	unsigned RasterY() const { return raster_y; }
 
 #ifdef FRODO_SC
+	// FRANK C64: the cycle within the frame (0 at the top), for stamping
+	// the SID's register writes - the VIC's position, so the cycle loop
+	// has no counter of its own to keep
+	unsigned FrameCycle() const;
+#endif
+
+#ifdef FRODO_SC
 	uint8_t LastVICByte;
 #endif
 
@@ -135,13 +142,17 @@ private:
 	bool lp_triggered;			// Flag: Lightpen was triggered in this frame
 
 #ifdef FRODO_SC
-	uint8_t read_byte(uint16_t adr);
-	void matrix_access();
-	void graphics_access();
-	void load_pixel_shifter(uint8_t gfx_data, uint8_t char_data, uint8_t color_data);
-	void draw_graphics();
+	// FRANK C64: the per-cycle helpers are forced inline. At -O3 GCC left
+	// every one of them a call out of EmulateCycle()'s switch (the function
+	// is too big for its heuristics), with this and the members reloaded
+	// on each side; measured a fifth of the VIC's time on the RP2350.
+	__attribute__((always_inline)) inline uint8_t read_byte(uint16_t adr);
+	__attribute__((always_inline)) inline void matrix_access();
+	__attribute__((always_inline)) inline void graphics_access();
+	__attribute__((always_inline)) inline void load_pixel_shifter(uint8_t gfx_data, uint8_t char_data, uint8_t color_data);
+	__attribute__((always_inline)) inline void draw_graphics();
 	void draw_sprites();
-	void draw_background();
+	__attribute__((always_inline)) inline void draw_background();
 
 	unsigned cycle;					// Current cycle in line (1..63)
 
@@ -156,6 +167,9 @@ private:
 	bool draw_this_line;			// Flag: Current line is drawn on the screen
 	bool ud_border_on;				// Flag: Upper/lower border on
 	bool ud_border_set;				// Flag: Set ud_border_on when checking for left/right border
+	bool vb_hit;					// FRANK C64: raster_y is dy_start or dy_stop (vb_check), so the
+									// per-cycle vertical border check has something to do
+	void vb_check() { vb_hit = (raster_y == dy_stop) || (raster_y == dy_start); }
 	bool vblanking;					// Flag: VBlank in next cycle
 	bool raster_irq_triggered;		// Flag: Raster IRQ triggered in this line
 	bool hold_off_raster_irq;		// Flag: No raster IRQ in next line
@@ -198,6 +212,16 @@ private:
 		uint8_t sc;					// Sprite color
 	};
 	SprLatch spr_latch[8];			// Latched sprite data for drawing
+	// FRANK C64: each sprite's X position as the per-cycle latch compares it
+	// (adjusted, masked), or 0xffff while invisible; set by sprite_x_cmp()
+	// whenever MX changes, so the latch loop reads one halfword per sprite
+	// instead of recomputing all eight every cycle
+	uint16_t spr_cmp[8];
+	void sprite_x_cmp(unsigned i);
+	// ...and the same by cycle: bit i of spr_cmp_at[x] is set while
+	// spr_cmp[i] == x * 8, so a cycle at raster X x * 8 learns with one
+	// load whether any sprite's comparison can match in it (nearly never)
+	uint8_t spr_cmp_at[64];
 #else
 	const uint8_t *get_physical(uint16_t adr);
 	void make_mc_table();

@@ -441,7 +441,6 @@ void CartridgeComal80::WriteIO1(uint16_t adr, uint8_t byte)
 
 #ifdef FRODO_RP2350
 #ifdef PSRAM_MAX_FREQ_MHZ
-#include "psram_allocator.h"
 #endif
 #endif
 

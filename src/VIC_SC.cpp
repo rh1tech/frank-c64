@@ -38,6 +38,13 @@
 #include "Display.h"
 #include "Prefs.h"
 
+/* FRANK C64: when the hot chips and the cycle loop are compiled as one
+ * translation unit (src/rp2350/c64_core_sc.cpp) the per-cycle entry is
+ * inlined into the loop; on its own, this is an ordinary function. */
+#ifndef C64_HOT_INLINE
+#define C64_HOT_INLINE
+#endif
+
 
 // Define to enable VIC state overlay
 #undef VIS_DEBUG
@@ -162,7 +169,10 @@ MOS6569::MOS6569(C64 *c64, Display *disp, MOS6510 *CPU, uint8_t *RAM, const uint
 	ec = b0c = b1c = b2c = b3c = mm0 = mm1 = 0;
 	for (unsigned i = 0; i < 8; ++i) {
 		mx[i] = my[i] = sc[i] = 0;
+		spr_cmp[i] = (0 + 4) & 0x1f8;	// FRANK C64: sprite_x_cmp() of 0
 	}
+	memset(spr_cmp_at, 0, sizeof(spr_cmp_at));
+	spr_cmp_at[0] = 0xff;	// all eight compare at raster X 0
 
 	// Initialize other variables
 	raster_y = TOTAL_RASTERS - 1;
@@ -170,6 +180,7 @@ MOS6569::MOS6569(C64 *c64, Display *disp, MOS6510 *CPU, uint8_t *RAM, const uint
 	irq_raster = vc = vc_base = x_scroll = new_x_scroll = y_scroll = 0;
 	dy_start = ROW24_YSTART;
 	dy_stop = ROW24_YSTOP;
+	vb_check();
 	ml_index = 0;
 
 	cycle = 0;
@@ -289,12 +300,14 @@ void MOS6569::SetState(const MOS6569State *vd)
 	mx[6] = vd->m6x; my[6] = vd->m6y;
 	mx[7] = vd->m7x; my[7] = vd->m7y;
 	mx8 = vd->mx8;
+	memset(spr_cmp_at, 0, sizeof(spr_cmp_at));	// FRANK C64: rebuilt below
 	for (i=0, j=1; i<8; i++, j<<=1) {
 		if (mx8 & j) {
 			mx[i] |= 0x100;
 		} else {
 			mx[i] &= 0xff;
 		}
+		sprite_x_cmp(i);	// FRANK C64
 	}
 
 	ctrl1 = vd->ctrl1;
@@ -311,6 +324,7 @@ void MOS6569::SetState(const MOS6569State *vd)
 	display_idx = ((ctrl1 & 0x60) | (ctrl2 & 0x10)) >> 4;
 
 	raster_y = vd->raster | ((vd->ctrl1 & 0x80) << 1);
+	vb_check();	// FRANK C64: dy_start/dy_stop are set above
 	lpx = vd->lpx; lpy = vd->lpy;
 
 	vbase = vd->vbase;
@@ -326,10 +340,10 @@ void MOS6569::SetState(const MOS6569State *vd)
 	clx_spr = vd->mm; clx_bgr = vd->md;
 
 	ec = vd->ec;
-	b0c = vd->b0c;
-	b1c = vd->b1c;
-	b2c = vd->b2c;
-	b3c = vd->b3c;
+	b0c = vd->b0c & 0xf;
+	b1c = vd->b1c & 0xf;
+	b2c = vd->b2c & 0xf;
+	b3c = vd->b3c & 0xf;
 
 	mm0 = vd->mm0;
 	mm1 = vd->mm1;
@@ -519,12 +533,51 @@ uint8_t MOS6569::ReadRegister(uint16_t adr)
  *  Write to VIC register
  */
 
+/*
+ *  FRANK C64: the X comparison value of sprite i for the per-cycle latch,
+ *  from MX exactly as the latch loop used to compute it: invisible past
+ *  0x1f7, shifted by 12 from 0x1f4, else by 4, masked to the cycle.
+ */
+
+void MOS6569::sprite_x_cmp(unsigned i)
+{
+	const unsigned old = spr_cmp[i];
+	if (old != 0xffff) {
+		spr_cmp_at[old >> 3] &= ~(1 << i);
+	}
+
+	unsigned sx = mx[i];
+	if (sx >= 0x1f8) {
+		spr_cmp[i] = 0xffff;
+	} else if (sx >= 0x1f4) {
+		spr_cmp[i] = (sx + 12) & 0x1f8;
+	} else {
+		spr_cmp[i] = (sx + 4) & 0x1f8;
+	}
+
+	if (spr_cmp[i] != 0xffff) {
+		spr_cmp_at[spr_cmp[i] >> 3] |= 1 << i;
+	}
+}
+
+
+/*
+ *  FRANK C64: the cycle within the frame, for the SID's event stamps
+ */
+
+unsigned MOS6569::FrameCycle() const
+{
+	return raster_y * CYCLES_PER_LINE + cycle - 1;
+}
+
+
 void MOS6569::WriteRegister(uint16_t adr, uint8_t byte)
 {
 	switch (adr) {
 		case 0x00: case 0x02: case 0x04: case 0x06:
 		case 0x08: case 0x0a: case 0x0c: case 0x0e:
 			mx[adr >> 1] = (mx[adr >> 1] & 0xff00) | byte;
+			sprite_x_cmp(adr >> 1);
 			break;
 
 		case 0x10:{
@@ -536,6 +589,7 @@ void MOS6569::WriteRegister(uint16_t adr, uint8_t byte)
 				} else {
 					mx[i] &= 0xff;
 				}
+				sprite_x_cmp(i);
 			}
 			break;
 		}
@@ -562,6 +616,7 @@ void MOS6569::WriteRegister(uint16_t adr, uint8_t byte)
 				dy_start = ROW24_YSTART;
 				dy_stop = ROW24_YSTOP;
 			}
+			vb_check();
 
 			// In line $30, the DEN bit controls if Bad Lines can occur
 			if (raster_y == 0x30 && (byte & 0x10)) {
@@ -729,7 +784,7 @@ inline void memset8(uint8_t *p, uint8_t c)
  *  Video matrix access
  */
 
-void MOS6569::matrix_access()
+inline void MOS6569::matrix_access()
 {
 	if (the_cpu->BALow) {
 		if (aec_delay) {
@@ -748,7 +803,7 @@ void MOS6569::matrix_access()
  *  Graphics data access
  */
 
-void MOS6569::graphics_access()
+inline void MOS6569::graphics_access()
 {
 	if (display_state) {
 
@@ -781,7 +836,7 @@ void MOS6569::graphics_access()
  *  Display 8 pixels of background
  */
 
-void MOS6569::draw_background()
+inline void MOS6569::draw_background()
 {
 	if (!draw_this_line)
 		return;
@@ -831,63 +886,94 @@ void MOS6569::draw_background()
 
 
 /*
+ *  FRANK C64: a graphics byte as eight nibbles, the leftmost pixel (bit 7)
+ *  in nibble 0, as the pixel shifter holds them. bit_nibbles: one bit per
+ *  nibble (standard modes); mc_nibbles: the bit pairs, each in two
+ *  nibbles (multicolour modes).
+ */
+
+#define BN(g) ((uint32_t)( \
+	(((g) >> 7) & 1) | ((((g) >> 6) & 1) << 4) | ((((g) >> 5) & 1) << 8) | ((((g) >> 4) & 1) << 12) | \
+	((((g) >> 3) & 1) << 16) | ((((g) >> 2) & 1) << 20) | ((((g) >> 1) & 1) << 24) | (((g) & 1) << 28)))
+#define MN(g) ((uint32_t)( \
+	(((g) >> 6) & 3) * 0x11 | ((((g) >> 4) & 3) * 0x1100) | ((((g) >> 2) & 3) * 0x110000) | (((g) & 3) * 0x11000000u)))
+#define T8(F, b) F(b), F(b + 1), F(b + 2), F(b + 3), F(b + 4), F(b + 5), F(b + 6), F(b + 7)
+#define T64(F, b) T8(F, b), T8(F, b + 8), T8(F, b + 16), T8(F, b + 24), T8(F, b + 32), T8(F, b + 40), T8(F, b + 48), T8(F, b + 56)
+
+static const uint32_t bit_nibbles[256] = { T64(BN, 0), T64(BN, 64), T64(BN, 128), T64(BN, 192) };
+static const uint32_t mc_nibbles[256] = { T64(MN, 0), T64(MN, 64), T64(MN, 128), T64(MN, 192) };
+
+#undef T64
+#undef T8
+#undef MN
+#undef BN
+
+
+/*
  *  Display 8 pixels of graphics
  */
 
 // Load pixel output shift registers with 8 new pixels according to current
 // display mode
-void MOS6569::load_pixel_shifter(uint8_t gfx_data, uint8_t char_data, uint8_t color_data)
+inline void MOS6569::load_pixel_shifter(uint8_t gfx_data, uint8_t char_data, uint8_t color_data)
 {
-	uint8_t c[4];
-	uint32_t s;
+	// FRANK C64: the eight nibbles at once. A graphics byte expands through
+	// a table into eight nibbles of 0/1 (bit_nibbles) or four pairs of 0-3
+	// (mc_nibbles), in the order the shifter wants them (the leftmost
+	// pixel, bit 7, in nibble 0); the colours then go in with
+	// multiplications, which carry nowhere because every nibble holds 0
+	// or 1 and every colour fits in four bits. The loop this replaces
+	// built the word one nibble at a time from a colour array on the
+	// stack, for every cycle of the visible screen.
+	unsigned c0, c1, c2, c3;
 
 	switch (display_idx) {
 
 		case 0:		// Standard text
-			c[0] = b0c;
-			c[1] = color_data;
+			c0 = b0c;
+			c1 = color_data;
 			goto draw_std;
 
 		case 1:		// Multicolor text
 			if (color_data & 8) {
-				c[0] = b0c;
-				c[1] = b1c;
-				c[2] = b2c;
-				c[3] = color_data & 7;
+				c0 = b0c;
+				c1 = b1c;
+				c2 = b2c;
+				c3 = color_data & 7;
 				goto draw_multi;
 			} else {
-				c[0] = b0c;
-				c[1] = color_data;
+				c0 = b0c;
+				c1 = color_data;
 				goto draw_std;
 			}
 
 		case 2:		// Standard bitmap
-			c[0] = char_data & 0xf;
-			c[1] = char_data >> 4;
+			c0 = char_data & 0xf;
+			c1 = char_data >> 4;
 			goto draw_std;
 
 		case 3:		// Multicolor bitmap
-			c[0] = b0c;
-			c[1] = char_data >> 4;
-			c[2] = char_data & 0xf;
-			c[3] = color_data;
+			c0 = b0c;
+			c1 = char_data >> 4;
+			c2 = char_data & 0xf;
+			c3 = color_data;
 			goto draw_multi;
 
 		case 4:		// ECM text
 			if (char_data & 0x80) {
 				if (char_data & 0x40) {
-					c[0] = b3c;
+					c0 = b3c;
 				} else {
-					c[0] = b2c;
+					c0 = b2c;
 				}
 			} else {
 				if (char_data & 0x40) {
-					c[0] = b1c;
+					c0 = b1c;
 				} else {
-					c[0] = b0c;
+					c0 = b0c;
 				}
 			}
-			c[1] = color_data;
+			c1 = color_data;
 			goto draw_std;
 
 		case 5:		// Invalid multicolor text
@@ -916,37 +1002,47 @@ void MOS6569::load_pixel_shifter(uint8_t gfx_data, uint8_t char_data, uint8_t co
 draw_std:
 	fore_mask_shifter = gfx_data;
 
-	s =            c[gfx_data & 1]; gfx_data >>= 1;
-	s = (s << 4) | c[gfx_data & 1]; gfx_data >>= 1;
-	s = (s << 4) | c[gfx_data & 1]; gfx_data >>= 1;
-	s = (s << 4) | c[gfx_data & 1]; gfx_data >>= 1;
-	s = (s << 4) | c[gfx_data & 1]; gfx_data >>= 1;
-	s = (s << 4) | c[gfx_data & 1]; gfx_data >>= 1;
-	s = (s << 4) | c[gfx_data & 1]; gfx_data >>= 1;
-	s = (s << 4) | c[gfx_data & 1];
-
-	pixel_shifter = s;
-	back_pixel = c[0] << 28;
+	// nibble k = bit (7 - k) ? c1 : c0
+	pixel_shifter = c0 * 0x11111111u ^ ((c0 ^ c1) * bit_nibbles[gfx_data]);
+	back_pixel = c0 << 28;
 	return;
 
 draw_multi:
 	fore_mask_shifter = (gfx_data & 0xaa) | ((gfx_data & 0xaa) >> 1);
 
-	s =            c[gfx_data & 3];
-	s = (s << 4) | c[gfx_data & 3]; gfx_data >>= 2;
-	s = (s << 4) | c[gfx_data & 3];
-	s = (s << 4) | c[gfx_data & 3]; gfx_data >>= 2;
-	s = (s << 4) | c[gfx_data & 3];
-	s = (s << 4) | c[gfx_data & 3]; gfx_data >>= 2;
-	s = (s << 4) | c[gfx_data & 3];
-	s = (s << 4) | c[gfx_data & 3];
-
-	pixel_shifter = s;
-	back_pixel = c[0] << 28;
+	{
+		// nibbles 2j and 2j + 1 = c[bits 7 - 2j .. 6 - 2j]: one mask of
+		// 0/1 nibbles per colour, disjoint, so the four products add
+		const uint32_t t = mc_nibbles[gfx_data];
+		const uint32_t lo = t & 0x11111111u;
+		const uint32_t hi = (t >> 1) & 0x11111111u;
+		const uint32_t m3 = lo & hi;
+		const uint32_t m1 = lo ^ m3;
+		const uint32_t m2 = hi ^ m3;
+		const uint32_t m0 = 0x11111111u ^ (lo | hi);
+		pixel_shifter = c0 * m0 | c1 * m1 | c2 * m2 | c3 * m3;
+	}
+	back_pixel = c0 << 28;
 	return;
 }
 
-void MOS6569::draw_graphics()
+/*
+ *  FRANK C64: a byte's two nibbles as two bytes, the low nibble first:
+ *  draw_graphics() writes a cycle's eight pixels with four of these.
+ */
+
+static const uint16_t nibble_pair[256] = {
+#define NP(b) ((uint16_t)(((b) & 0x0f) | (((b) >> 4) << 8)))
+#define NP8(b) NP(b), NP(b + 1), NP(b + 2), NP(b + 3), NP(b + 4), NP(b + 5), NP(b + 6), NP(b + 7)
+#define NP64(b) NP8(b), NP8(b + 8), NP8(b + 16), NP8(b + 24), NP8(b + 32), NP8(b + 40), NP8(b + 48), NP8(b + 56)
+	NP64(0), NP64(64), NP64(128), NP64(192)
+#undef NP64
+#undef NP8
+#undef NP
+};
+
+
+inline void MOS6569::draw_graphics()
 {
 	if (!draw_this_line)
 		return;
@@ -964,50 +1060,48 @@ void MOS6569::draw_graphics()
 	uint8_t char_data = char_delay >> 8;
 	uint8_t color_data = color_delay >> 8;
 
+	// FRANK C64: the cycle's eight pixels as one word of nibbles, written
+	// as two words of bytes through nibble_pair (the low nibble first, as
+	// the loops this replaces wrote them) on an 8-aligned pointer into a
+	// word-aligned line. With XSCROLL the word is the shifter's lowest
+	// x_scroll nibbles followed by the new eight (the top x_scroll of
+	// those stay in the shifter, under x_scroll nibbles of the new
+	// background pixel - what shifting them out one at a time left).
+	uint32_t out, left;
 	if (x_scroll == 0) {
 
 		// Load next 8 pixels into shifter
 		load_pixel_shifter(gfx_data, char_data, color_data);
-
-		// Draw pixels to output buffer
-		uint32_t s = pixel_shifter;
-		for (unsigned i = 0; i < 8; ++i) {
-			*p++ = s & 0xf;
-			s = (s >> 4) | back_pixel;
-		}
-		pixel_shifter = s;
+		out = pixel_shifter;
+		left = (back_pixel >> 28) * 0x11111111u;
 
 		// Set foreground mask
 		f[0] = fore_mask_shifter;
 
 	} else {
 
-		// Draw remaining pixels from shifter to output buffer
-		uint32_t s = pixel_shifter;
-		for (unsigned i = 0; i < x_scroll; ++i) {
-			*p++ = s & 0xf;
-			s = (s >> 4) | back_pixel;
-		}
-
+		const unsigned sh = 4 * x_scroll;
+		const uint32_t old = pixel_shifter;
 		uint8_t m0 = fore_mask_shifter << (8 - x_scroll);
 
 		// Load next 8 pixels into shifter
 		// (logically when XSCROLL == lower 3 bits of raster X position)
 		load_pixel_shifter(gfx_data, char_data, color_data);
+		const uint32_t nw = pixel_shifter;
 
-		// Draw new pixels
-		s = pixel_shifter;
-		for (unsigned i = 0; i < 8 - x_scroll; ++i) {
-			*p++ = s & 0xf;
-			s = (s >> 4) | back_pixel;
-		}
-		pixel_shifter = s;
+		out = (old & ((1u << sh) - 1)) | (nw << sh);
+		left = (nw >> (32 - sh)) | (((back_pixel >> 28) * 0x11111111u) << sh);
 
 		uint8_t m1 = fore_mask_shifter >> x_scroll;
 
 		// Set foreground mask
 		f[0] = m0 | m1;
 	}
+
+	uint32_t * pw = (uint32_t *)p;
+	pw[0] = nibble_pair[out & 0xff] | ((uint32_t)nibble_pair[(out >> 8) & 0xff] << 16);
+	pw[1] = nibble_pair[(out >> 16) & 0xff] | ((uint32_t)nibble_pair[out >> 24] << 16);
+	pixel_shifter = left;
 
 	chunky_ptr += 8;
 	fore_mask_ptr++;
@@ -1445,7 +1539,7 @@ static DebugSample vis_debug[CYCLES_PER_LINE + 1];
 #endif
 
 
-unsigned MOS6569::EmulateCycle()
+C64_HOT_INLINE unsigned MOS6569::EmulateCycle()
 {
 	unsigned retFlags = 0;
 
@@ -1459,23 +1553,21 @@ unsigned MOS6569::EmulateCycle()
 	}
 
 	// Latch sprite data on X position match for display at end of line
-	if (spr_disp_on) {
+	// FRANK C64: the displayed sprites whose X comparison value, computed
+	// when MX was written (sprite_x_cmp), is this cycle's raster X -
+	// spr_cmp_at says which with one load, and it is nearly always none.
+	// Walking all eight and adjusting MX every cycle was an eighth of an
+	// accurate-mode frame with sprites on screen.
+	unsigned pending = spr_disp_on & spr_cmp_at[(raster_x >> 3) & 0x3f];
+	if (pending) {
 		unsigned cx = raster_x & 0x1f8;	// Mask out lower 3 bits for comparison
-
-		for (unsigned i = 0; i < 8; ++i) {
+		do {
+			unsigned i = __builtin_ctz(pending);
 			unsigned mask = 1 << i;
+			pending &= ~mask;
 			SprLatch * latch = &spr_latch[i];
 
-			unsigned sx = mx[i];
-			if (sx >= 0x1f8) {
-				continue;	// Sprite invisible
-			} else if (sx >= 0x1f4) {
-				sx += 12;
-			} else {
-				sx += 4;
-			}
-
- 			if (!latch->disp_on && (spr_disp_on & mask) && (sx & 0x1f8) == cx) {
+ 			if (!latch->disp_on && spr_cmp[i] == cx) {
 				latch->disp_on = true;
 				latch->mxe = mxe & mask;
 				latch->mdp = mdp & mask;
@@ -1484,7 +1576,7 @@ unsigned MOS6569::EmulateCycle()
 				latch->mx = mx[i];
 				latch->data = (spr_data[i][0] << 24) | (spr_data[i][1] << 16) | (spr_data[i][2] << 8);
 			}
-		}
+		} while (pending);
 	}
 
 	switch (cycle) {
@@ -1501,6 +1593,7 @@ unsigned MOS6569::EmulateCycle()
 
 				// Increment raster counter
 				raster_y++;
+				vb_check();
 
 				// Trigger raster IRQ if IRQ line reached
 				if (raster_y == irq_raster && !hold_off_raster_irq) {
@@ -1539,6 +1632,7 @@ unsigned MOS6569::EmulateCycle()
 
 				// Vertical blank, reset counters
 				raster_y = vc_base = 0;
+				vb_check();
 				ref_cnt = 0xff;
 				lp_triggered = vblanking = false;
 
@@ -2130,10 +2224,13 @@ unsigned MOS6569::EmulateCycle()
 	}
 
 	// Handle vertical border for next line
-	if (raster_y == dy_stop) {
-		ud_border_set = true;
-	} else if (raster_y == dy_start && (ctrl1 & 0x10)) {
-		ud_border_on = ud_border_set = false;
+	// (FRANK C64: only on the two lines where it can, vb_hit)
+	if (vb_hit) {
+		if (raster_y == dy_stop) {
+			ud_border_set = true;
+		} else if (raster_y == dy_start && (ctrl1 & 0x10)) {
+			ud_border_on = ud_border_set = false;
+		}
 	}
 
 #ifdef VIS_DEBUG

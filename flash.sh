@@ -1,23 +1,21 @@
 #!/bin/bash
-# Flash FRANK C64 to connected Pico device
+# frank-c64 — flash a board with nobody at it: ./flash.sh [BOARD] [image.uf2]
+# ~BOOT~ over the board's USB CDC console, picotool load -v -x by serial, verify;
+# SWD only when the console never answers. Boards and serials: ~/.config/frank/bench.yaml
+# (frank-sdk/docs/bench.md). Without an entry there, picotool with the board in BOOTSEL.
+#
 # Copyright (c) 2024-2026 Mikhail Matveev <xtreme@rh1.tech>
-
-if [[ -n "$1" ]]; then
-    FIRMWARE="$1"
-else
-    # Auto-detect: find the most recent frank-c64 ELF in build/
-    FIRMWARE=$(ls -t ./build/*frank-c64*.elf 2>/dev/null | head -1)
-    if [[ -z "$FIRMWARE" ]]; then
-        FIRMWARE=$(ls -t ./build/*frank-c64*.uf2 2>/dev/null | head -1)
-    fi
+# SPDX-License-Identifier: GPL-2.0-or-later
+set -e
+cd "$(dirname "$0")"
+BOARD=$(echo "${1:-M2}" | tr a-z A-Z)
+b=$(echo "$BOARD" | tr A-Z a-z)
+IMG=${2:-$(ls -t build/$b*/${b}_frank-c64*.uf2 2>/dev/null | head -1)}
+[ -f "$IMG" ] || { echo "no image: ./build.sh $BOARD" >&2; exit 1; }
+SDK=${FRANK_SDK:-frank-sdk}
+FRANK="$SDK/mcp/.venv/bin/frank"
+if [ -x "$FRANK" ] && "$FRANK" status 2>/dev/null | grep -q "\"$BOARD\""; then
+    exec "$FRANK" flash "$BOARD" "$IMG"
 fi
-
-if [[ -z "$FIRMWARE" || ! -f "$FIRMWARE" ]]; then
-    echo "Error: No firmware file found"
-    echo "Usage: $0 [firmware.elf|firmware.uf2]"
-    echo "Or build first, then run without arguments to auto-detect."
-    exit 1
-fi
-
-echo "Flashing: $FIRMWARE"
-picotool load -f "$FIRMWARE" && picotool reboot -f
+echo "Flashing: $IMG"
+picotool load -v -x -f "$IMG"

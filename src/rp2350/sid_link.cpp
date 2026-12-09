@@ -1,5 +1,5 @@
 /*
- *  sid_link.cpp - the master's half of the C2 SID seam
+ *  sid_link.cpp - the emulation core's half of the SID seam
  *
  *  FRANK C64 - Commodore 64 Emulator for RP2350
  *  Copyright (c) 2024-2026 Mikhail Matveev <xtreme@rh1.tech>
@@ -9,7 +9,8 @@
  *  the Free Software Foundation; either version 2 of the License, or
  *  (at your option) any later version.
  *
- *  Replaces DigitalRenderer on C2. Instead of generating samples it
+ *  Replaces DigitalRenderer when the SID renders elsewhere (the Next's
+ *  slave, or core 1: sid_offload.h). Instead of generating samples it
  *  records every $D400..$D41C write with the cycle it happened at, and
  *  once per frame trades that list for the samples the slave rendered
  *  from the previous one.
@@ -18,7 +19,7 @@
  *  own master-side model (src/SID.h:227), so this class is write-only
  *  and the link is never in a read path. See docs/C2_SID_SPLIT.md.
  *
- *  Only built when C2_SID_LINK is set.
+ *  Only built when the SID is offloaded (C64_SID_OFFLOAD).
  */
 
 #include "../sysdeps.h"
@@ -29,12 +30,9 @@
 extern "C" {
 #include "debug_log.h"
 #include "pico/stdlib.h"
-#include "link_master.h"
-#include "link_proto.h"
+#include "sid_offload.h"
+#include "audio.h"
 
-void sid_add_sample(int16_t left, int16_t right);
-int  sid_get_buffer_fill(void);
-int  sid_get_buffer_free(void);
 }
 
 #include <cstring>
@@ -49,15 +47,11 @@ int  sid_get_buffer_free(void);
  * Under Frodo SC it becomes a true per-cycle value, and the timestamps
  * get finer without this file changing.
  */
-extern "C" { uint32_t sid_link_frame_cycle = 0; }
+extern "C" { uint32_t sid_link_frame_cycle = 0; uint32_t sid_link_cycle_now(void); }
 
 // PAL: 44100 / 50 = 882 samples per frame.
 static constexpr uint32_t SAMPLES_PER_FRAME = 882;
 
-// Aim to keep about two frames queued in the I2S ring. Less and a single
-// late frame underruns; more and every SID write takes that much longer
-// to be heard.
-static constexpr int TARGET_BACKLOG = SAMPLES_PER_FRAME * 2;
 
 static link_event_t __attribute__((aligned(4))) events[LINK_MAX_EVENTS];
 static uint32_t     event_count;
@@ -110,7 +104,7 @@ public:
 
     static void send_config(bool is_8580 = (ThePrefs.SIDType == SIDTYPE_DIGITAL_8580))
     {
-        link_master_send_config(is_8580,
+        sid_offload_send_config(is_8580,
                                 C64_SCREEN_FREQ == 50,
                                 C64_CPU_FREQ, SID_SAMPLE_RATE,
                                 C64_CYCLES_PER_FRAME);
@@ -132,7 +126,7 @@ private:
             return;
         }
         link_event_t *e = &events[event_count++];
-        e->cycles = sid_link_frame_cycle;
+        e->cycles = sid_link_cycle_now();
         e->type   = type;
         e->val    = val;
         e->addr   = addr;
@@ -168,16 +162,21 @@ void sid_link_end_frame(void)
 {
     sid_link_frame_cycle = 0;
 
-    if (!link_master_online()) {
+    if (!sid_offload_online()) {
         // Offline is not permanent. Retry about once a second; the
         // machine runs silent in the meantime rather than stalling.
-        link_master_reprobe();
+        sid_offload_reprobe();
         event_count = 0;
         return;
     }
 
-    int fill = sid_get_buffer_fill();
-    int want = (int)SAMPLES_PER_FRAME + (TARGET_BACKLOG - fill);
+    // Ask for the real time since the last exchange: 882 at speed, more
+    // after a slow frame, so the ring is refilled by what drained
+    // (frank-snes's rule, on the clock: audio.c). A fixed frame's worth
+    // left a slow frame's gap for good; a target backlog measured here, at
+    // the end of emulation, depended on how long the frame took and had
+    // core 1 rendering 2048 samples a frame.
+    int want = sid_audio_request_size();
     if (want < 0) {
         want = 0;
     }
@@ -194,7 +193,7 @@ void sid_link_end_frame(void)
         want = room;
     }
 
-    uint32_t got = link_master_frame(events, event_count,
+    uint32_t got = sid_offload_frame(events, event_count,
                                      (uint32_t)want, rx_samples);
     event_count = 0;
 
@@ -208,7 +207,7 @@ void sid_link_end_frame(void)
 void sid_link_push_state(void)
 {
     if (g_renderer) {
-        link_master_push_sid_state(g_renderer->shadow());
+        sid_offload_push_sid_state(g_renderer->shadow());
     }
 }
 
