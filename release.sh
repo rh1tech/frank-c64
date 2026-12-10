@@ -96,20 +96,18 @@ RELEASE_DIR="$SCRIPT_DIR/release"
 mkdir -p "$RELEASE_DIR"
 
 # Build configurations: "BOARD OUTPUT OVERCLOCK [BACKEND]". OVERCLOCK ON:
-# 504 MHz; OFF: 378 MHz (252 where PIO HDMI requires it). Composite runs
-# at 504 MHz only. VGA: hstx (DispHSTX, GPIO12-19) and pio (any pins). DVI
+# 504 MHz; a number: that clock. Every image at 504 and 252 MHz, composite
+# at 504 only; no 378 MHz images (378 is a setting in the menu). VGA: hstx (DispHSTX, GPIO12-19) and pio (any pins). DVI
 # (frank-sdk's murm back-end): 504 or 252 MHz. The Next's
 # slave (SL for rev A, SB for rev B) at every clock its master comes in.
 CONFIGS=()
-for oc in ON OFF; do
+for oc in ON 252; do
     for b in M1 M2 NA NB FZ FN Z0 PC AF OL; do CONFIGS+=("$b hdmi $oc"); done
     for b in M1 M2 NA NB FZ FN Z0 PC AF OL; do CONFIGS+=("$b dvi $oc"); done
     CONFIGS+=("M2 vga $oc hstx" "M2 vga $oc pio" "PC vga $oc hstx" "PC vga $oc pio" "M1 vga $oc pio")
     CONFIGS+=("SL sid $oc" "SB sid $oc")
 done
-CONFIGS+=("Z0 dvi 378")
 CONFIGS+=("M2 composite ON")
-CONFIGS+=("SL sid 252" "SB sid 252")
 # Line-based alternatives to the 504 MHz accurate HDMI images.
 for b in M2 PC FZ FN OL AF; do CONFIGS+=("$b hdmi ON lite"); done
 
