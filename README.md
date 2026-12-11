@@ -26,7 +26,8 @@ Choose the board, video output and clock in the filename:
 `frank-c64_<board>_<output>_<MHz>[_lite]_A_BB.uf2`
 
 `hdmi` sends HDMI with sound while the sound output is HDMI, and plain DVI
-(for older DVI monitors) while it is the board's DAC. On M1/M2/PC, `vga` is
+(for older DVI monitors) while it is the board's DAC, the default; DVI from
+power-on. Del held at power-on brings DVI back and the sound off HDMI. On M1/M2/PC, `vga` is
 the HSTX VGA backend and `vgapio` the PIO backend; M1 has PIO VGA only. M2
 also has `composite` at 504 MHz. Every image comes at 504 MHz
 (overclocked) and 252 MHz; 378 MHz is a setting in the menu where the build

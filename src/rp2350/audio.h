@@ -27,6 +27,8 @@ extern "C" {
 void audio_init(int out, int volume);
 /* The same at run time: the output stopped and restarted. */
 void audio_switch(int out);
+/* From the input poll: after DEL at power-on (DVI), the sound off HDMI */
+void audio_dvi_check(void);
 void audio_set_volume(int volume);
 const char *audio_name(void);      /* frank-sdk's name of the output in use */
 bool audio_available(int out);     /* can this board (this build) play through out */

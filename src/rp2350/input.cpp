@@ -245,8 +245,11 @@ extern "C" bool input_inject(uint8_t usage, bool down, uint8_t wait_polls) {
 static void on_key(frank_key_t ev);
 static void apply_modifiers_and_pads(void);
 
+extern "C" void audio_dvi_check(void);   /* audio.c */
+
 extern "C" void input_poll(void) {
     frank_input_poll();
+    audio_dvi_check();   /* DEL at power-on: the sound off HDMI */
 
     frank_key_t ev;
     while (frank_input_key(&ev)) on_key(ev);

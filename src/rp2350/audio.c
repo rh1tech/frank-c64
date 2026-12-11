@@ -13,6 +13,7 @@
 #include "board_config.h"
 #include "frank/audio.h"
 #include "frank/platform.h"
+#include "frank/video.h"
 #include "hardware/sync.h"
 #include "pico/stdlib.h"
 #include "ui.h"
@@ -234,4 +235,18 @@ void audio_report(void) {
            have_output ? (unsigned)(FRANK_AUDIO_RING - frank_audio_free()) : 0u, (unsigned)FRANK_AUDIO_RING,
            sid_get_buffer_fill(), level_at_start, last_request, (unsigned long)audio_starved_exits,
            (unsigned long)audio_timeout_exits);
+}
+
+/* DEL held at power-on (frank-sdk: plain DVI this boot, no HDMI sound): a
+ * saved HDMI sound back to Auto, now and saved, so the next boots start in
+ * DVI too */
+void audio_dvi_check(void) {
+    static bool done;
+    if (done || !frank_video_dvi_forced()) return;
+    done = true;
+    if (ui_cfg.audio != C64_AUDIO_HDMI) return;
+    ui_cfg.audio = C64_AUDIO_ANALOG;
+    audio_switch(C64_AUDIO_ANALOG);
+    ui_cfg_save();
+    printf("audio: DEL at power-on: auto, saved\n");
 }
