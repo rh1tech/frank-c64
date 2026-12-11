@@ -3,8 +3,8 @@
 # release.sh - build the release images of frank-c64: ./release.sh [A.BB]
 #
 # Every stable frank-sdk board with a picture (M1 M2 NA NB FZ FN Z0 PC AF OL),
-# each output it has (HDMI; DVI, the same port for older DVI monitors, no
-# HDMI sound; VGA on M1/M2/PC, both back-ends on M2/PC; composite on M2),
+# each output it has (HDMI, plain DVI on the same image while the sound is
+# not on HDMI; VGA on M1/M2/PC, both back-ends on M2/PC; composite on M2),
 # overclocked and not, USB as the keyboard/gamepad host; and the SID slave
 # of the Next (SL, SB) at each clock the master is built at.
 #
@@ -97,13 +97,13 @@ mkdir -p "$RELEASE_DIR"
 
 # Build configurations: "BOARD OUTPUT OVERCLOCK [BACKEND]". OVERCLOCK ON:
 # 504 MHz; a number: that clock. Every image at 504 and 252 MHz, composite
-# at 504 only; no 378 MHz images (378 is a setting in the menu). VGA: hstx (DispHSTX, GPIO12-19) and pio (any pins). DVI
-# (frank-sdk's murm back-end): 504 or 252 MHz. The Next's
-# slave (SL for rev A, SB for rev B) at every clock its master comes in.
+# at 504 only; no 378 MHz images (378 is a setting in the menu). VGA: hstx
+# (DispHSTX, GPIO12-19) and pio (any pins). No DVI images: the HDMI image is
+# plain DVI while the sound is not on HDMI. The Next's slave (SL for rev A,
+# SB for rev B) at every clock its master comes in.
 CONFIGS=()
 for oc in ON 252; do
     for b in M1 M2 NA NB FZ FN Z0 PC AF OL; do CONFIGS+=("$b hdmi $oc"); done
-    for b in M1 M2 NA NB FZ FN Z0 PC AF OL; do CONFIGS+=("$b dvi $oc"); done
     CONFIGS+=("M2 vga $oc hstx" "M2 vga $oc pio" "PC vga $oc hstx" "PC vga $oc pio" "M1 vga $oc pio")
     CONFIGS+=("SL sid $oc" "SB sid $oc")
 done

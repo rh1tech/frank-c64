@@ -10,7 +10,7 @@ Two emulation cores: Frodo's line-based core and Frodo SC (accurate mode,
 for effects such as raster splits and sprite multiplexing). The SID renders
 on the second RP2350 of FRANK Next, or on core 1 of a single-chip board.
 Accurate mode is the default on the Next at all release clocks and on
-every other board at 504 MHz, including VGA, composite and PIO HDMI/DVI.
+every other board at 504 MHz, including VGA, composite and PIO HDMI.
 Other release images use the line-based core, as do the optional 504 MHz
 HDMI `_lite` images.
 
@@ -23,17 +23,18 @@ release images**; custom disk fastloaders may require a custom build.
 Get the UF2 files from [GitHub Releases](https://github.com/rh1tech/frank-c64/releases).
 Choose the board, video output and clock in the filename:
 
-`frank-c64_<board>_<output>_<MHz>[_lite]_2_00.uf2`
+`frank-c64_<board>_<output>_<MHz>[_lite]_A_BB.uf2`
 
-`hdmi` supports HDMI audio; `dvi` uses the HDMI connector without HDMI sound.
-On M1/M2/PC, `vga` is the HSTX VGA backend and `vgapio` the PIO backend;
-M1 has PIO VGA only. M2 also has `composite` at 504 MHz. The 504 MHz
-images are overclocked; lower-clock options are 378 MHz or 252 MHz,
-depending on the output. Z0 also has a 378 MHz DVI image.
+`hdmi` sends HDMI with sound while the sound output is HDMI, and plain DVI
+(for older DVI monitors) while it is the board's DAC. On M1/M2/PC, `vga` is
+the HSTX VGA backend and `vgapio` the PIO backend; M1 has PIO VGA only. M2
+also has `composite` at 504 MHz. Every image comes at 504 MHz
+(overclocked) and 252 MHz; 378 MHz is a setting in the menu where the build
+can run it. On Z0 both USB-C sockets take a keyboard, a hub or a gamepad.
 
 For FRANK Next, use the matching slave image
-`frank-c64-sid_<sl|sb>_<MHz>_2_00.uf2`: NA pairs with SL, NB with SB,
-and both halves **must use the same clock**, including 252 MHz DVI.
+`frank-c64-sid_<sl|sb>_<MHz>_A_BB.uf2`: NA pairs with SL, NB with SB,
+and both halves **must use the same clock**.
 
 ## Boards
 
