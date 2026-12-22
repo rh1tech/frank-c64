@@ -27,8 +27,8 @@ void input_poll(void);
  * joystick ports, active low. */
 void input_c64_state(uint8_t *key_matrix, uint8_t *rev_matrix, uint8_t *joystick1, uint8_t *joystick2);
 
-/* A window is open: keys go to the UI (input_ui_key), the pad's buttons
- * become keys, nothing reaches the C64. */
+/* The menus are shown: keys go to them (input_ui_key; the pads they read
+ * themselves), nothing reaches the C64. */
 void input_set_ui_mode(bool ui);
 bool input_ui_key(uint8_t *usage, bool *down);
 

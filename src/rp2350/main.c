@@ -22,9 +22,9 @@
 
 #include "audio.h"
 #include "board_config.h"
+#include "c64_mem.h"
 #include "c64_api.h"
 #include "console_upload.h"
-#include "disk_loader.h"
 #include "frank/platform.h"
 #include "frank/storage.h"
 #include "hardware/clocks.h"
@@ -48,7 +48,16 @@ static bool upload_pending;
 
 /* ---- the console's commands (~C name args~) ---- */
 
+/* The console is polled while the menus are shown, when the emulator's
+ * code is their screen (c64_mem.c): the commands that call into it wait */
+static bool menus_up(void) {
+    if (!c64_mem_is_out()) return false;
+    printf("the menus are shown: close them first\n");
+    return true;
+}
+
 static void cmd_load(const char *a) {
+    if (menus_up()) return;
     if (!*a) { printf("load PATH: a .prg, .d64, .g64, .d81 or .crt on the card\n"); return; }
     c64_unmount_disk();
     c64_eject_cartridge();
@@ -57,6 +66,7 @@ static void cmd_load(const char *a) {
 }
 
 static void cmd_mount(const char *a) {
+    if (menus_up()) return;
     if (!*a) { printf("mount PATH: a disk image into drive 8\n"); return; }
     c64_unmount_disk();
     c64_mount_disk(NULL, 0, a);
@@ -64,6 +74,7 @@ static void cmd_mount(const char *a) {
 }
 
 static void cmd_type(const char *a) {
+    if (menus_up()) return;
     /* \n in the argument is RETURN */
     char buf[12];
     int n = 0;
@@ -77,6 +88,7 @@ static void cmd_type(const char *a) {
 }
 
 static void cmd_reset(const char *a) {
+    if (menus_up()) return;
     (void)a;
     c64_unmount_disk();
     c64_eject_cartridge();
@@ -85,6 +97,7 @@ static void cmd_reset(const char *a) {
 }
 
 static void cmd_stat(const char *a) {
+    if (menus_up()) return;
     (void)a;
     printf("frames %lu, %lu fps, video frames %lu, audio frames written %lu, output %s\n",
            (unsigned long)total_frames, (unsigned long)fps_last, (unsigned long)video_frame_count(),
@@ -100,6 +113,7 @@ static void cmd_stat(const char *a) {
 }
 
 static void cmd_sid(const char *a) {
+    if (menus_up()) return;
     (void)a;
     printf("SID %s: %s, exchanges %lu, failures %lu, recoveries %lu, stall %lu us, render %lu us\n",
            sid_offload_name(), sid_offload_online() ? "online" : "OFFLINE",
@@ -109,13 +123,17 @@ static void cmd_sid(const char *a) {
 }
 
 static void cmd_files(const char *a) {
-    (void)a;
-    const int n = disk_loader_scan_dir(ui_cfg.dir);
-    printf("%s: %d entries\n", disk_loader_get_cwd(), n);
-    for (int i = 0; i < n; i++) {
-        const disk_entry_t *e = disk_loader_get_entry(i);
-        printf("  %-3s %8lu %s\n", disk_loader_type_name(e->type), (unsigned long)e->size, e->name);
+    const char *dir = *a ? a : ui_cfg.dir;
+    FFDIR d;
+    FILINFO fi;
+    if (f_opendir(&d, dir) != FR_OK) {
+        printf("files: cannot open %s\n", dir);
+        return;
     }
+    printf("%s:\n", dir);
+    while (f_readdir(&d, &fi) == FR_OK && fi.fname[0])
+        printf("  %s%s %lu\n", fi.fname, fi.fattrib & AM_DIR ? "/" : "", (unsigned long)fi.fsize);
+    f_closedir(&d);
 }
 
 static void cmd_upload(const char *a) {
@@ -185,12 +203,6 @@ static void on_cmd(const char *line) {
 
 /* ---- the main loop ---- */
 
-static void run_ui(void (*window)(void)) {
-    window();
-    audio_resume();
-    ui_key_flush();
-}
-
 int main(void) {
     frank_init("frank-c64", C64_VERSION);
     frank_console_add("load", cmd_load, "PATH: load and run a .prg/.d64/.g64/.d81/.crt");
@@ -199,7 +211,7 @@ int main(void) {
     frank_console_add("reset", cmd_reset, "reset the C64 (disk and cartridge out)");
     frank_console_add("stat", cmd_stat, "frames, fps, the sound output, what is loaded");
     frank_console_add("sid", cmd_sid, "the SID renderer: where, online, exchanges");
-    frank_console_add("files", cmd_files, "list the file browser's directory");
+    frank_console_add("files", cmd_files, "[DIR]: list a folder (the file browser's)");
     frank_console_add("upload", cmd_upload, "SIZE CRC32 /PATH: checked serial upload (tools/upload.py)");
     frank_console_add("key", cmd_key, "KEY...: keystrokes (f11, down*3, enter, +lshift, -lshift; a-z 0-9 esc space...)");
 
@@ -212,11 +224,10 @@ int main(void) {
         sd_card_ok = frank_sd_mount() == FR_OK;
     }
     if (sd_card_ok) f_mkdir("/c64");
-    disk_loader_init();
 
-    /* the picture (core 1), the UI's colours, the sound, the inputs */
+    /* the picture (core 1), the sound, the inputs */
     video_init();
-    ui_gfx_init();
+    video_set_crt(ui_cfg.crt, ui_cfg.crt_strength);
     audio_init(ui_cfg.audio, ui_cfg.volume);
     input_init();
     input_set_joy_port(ui_cfg.joy_port);
@@ -228,8 +239,10 @@ int main(void) {
      * c64_init() finds it already probed */
     sid_offload_init();
 
-    /* the welcome screen: eight seconds, or a key to skip/cancel autostart */
-    const bool autostart = ui_shell_welcome(ui_clocks_reverted ? "CLOCKS RESET: THE LAST START FAILED" : NULL);
+    /* the menus (their screen is the emulator's SRAM: c64_mem.c), the
+     * welcome screen: a button on it gives BASIC instead of the autostart */
+    c64_ui_init();
+    const bool autostart = c64_ui_welcome(ui_clocks_reverted ? "CLOCKS" : NULL) && ui_cfg.autostart[0] && sd_card_ok;
 
     c64_init();
     c64_set_sid_type(ui_cfg.sid_8580 != 0);
@@ -256,8 +269,9 @@ int main(void) {
             if (console_upload(upload_request)) audio_resume();
         }
 
-        if (input_take_files_request()) run_ui(ui_files_run);
-        if (input_take_settings_request()) run_ui(ui_menu_run);
+        if (input_take_files_request()) c64_ui_menu(true);
+        if (input_take_settings_request()) c64_ui_menu(false);
+        c64_ui_frame();
 
 #ifdef AUTOSTART_PATH
         /* the unattended benchmark hook (docs/PERFORMANCE.md) */

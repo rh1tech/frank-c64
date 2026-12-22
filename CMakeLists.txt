@@ -6,7 +6,7 @@
 #
 # ./build.sh [BOARD] [cmake options]
 #
-# The boards are frank-sdk's with a picture (M1 M2 NA NB FZ FN Z0 PC TW AF OL;
+# The boards are frank-sdk's with a picture (M1 M2 PB NA NB FZ FN Z0 OP TW AF OL;
 # TW is unstable in frank-sdk, -DFRANK_ALLOW_UNSTABLE=ON to build it), and
 # the slave half of FRANK Next (SL, SB), which renders the SID. The board
 # code (clocks, PSRAM, the console, recovery, video, sound, the microSD,
@@ -18,11 +18,14 @@
 #
 cmake_minimum_required(VERSION 3.19)
 
-set(C64_BOARDS M1 M2 NA NB FZ FN Z0 PC TW AF OL SL SB)
+set(C64_BOARDS M1 M2 PB NA NB FZ FN Z0 OP TW AF OL SL SB)
 set(FRANK_BOARD "M2" CACHE STRING "Board: ${C64_BOARDS}")
 string(TOUPPER "${FRANK_BOARD}" FRANK_BOARD)
 if(FRANK_BOARD STREQUAL "NX")   # FRANK Next rev A, before rev B came
     set(FRANK_BOARD NA CACHE STRING "Board: ${C64_BOARDS}" FORCE)
+endif()
+if(FRANK_BOARD STREQUAL "PC")   # Olimex PICO-PC: frank-sdk's OP since PC went to another board
+    set(FRANK_BOARD OP CACHE STRING "Board: ${C64_BOARDS}" FORCE)
 endif()
 if(FRANK_BOARD STREQUAL "C2")   # the FRANK Core 2 master is the Next rev A master
     set(FRANK_BOARD NA CACHE STRING "Board: ${C64_BOARDS}" FORCE)
@@ -32,21 +35,21 @@ if(NOT FRANK_BOARD IN_LIST C64_BOARDS)
 endif()
 
 # The USB ports (frank-idtech1's). Where the native port is the only USB
-# host (M1, M2, PC, NA, NB, TW, OL) it stays the keyboard/gamepad host: no
-# console on M1/M2/PC (their UART0 pins are the PS/2 port), the UART on
+# host (M1, M2, PB, OP, NA, NB, TW, OL) it stays the keyboard/gamepad host: no
+# console on M1/M2/PB/OP (their UART0 pins are the PS/2 port), the UART on
 # NA/NB (GPIO46/45), TW (UART1, its CH340C) and OL. A bench build takes
 # -DFRANK_CONSOLE=usb (the native port is then the console, PS/2 the
 # keyboard). Z0, FN, FZ, AF keep the SDK's choice: the console on the
 # native port, the host on PIO-USB. The slave has no input: its console
 # is the board's (SL: UART1 on J4).
 if(NOT DEFINED FRANK_CONSOLE)
-    if(FRANK_BOARD MATCHES "^(M1|M2|PC)$")
+    if(FRANK_BOARD MATCHES "^(M1|M2|PB|OP)$")
         set(FRANK_CONSOLE none CACHE STRING "Console: usb, uart or none")
     elseif(FRANK_BOARD MATCHES "^(NA|NB|TW|OL)$")
         set(FRANK_CONSOLE uart CACHE STRING "Console: usb, uart or none")
     endif()
 endif()
-if(NOT DEFINED FRANK_USB_HOST AND FRANK_BOARD MATCHES "^(M1|M2|PC|NA|NB|TW|OL)$")
+if(NOT DEFINED FRANK_USB_HOST AND FRANK_BOARD MATCHES "^(M1|M2|PB|OP|NA|NB|TW|OL)$")
     if(FRANK_CONSOLE STREQUAL "usb")
         set(FRANK_USB_HOST none CACHE STRING "USB host: native, pio or none")
     else()
@@ -65,13 +68,17 @@ if(FRANK_BOARD_ROLE STREQUAL "slave")
 endif()
 
 # The video output (frank-sdk FRANK_VIDEO_OUT): HDMI everywhere, VGA on M1,
-# M2 and PC, composite on M2.
-set(FRANK_VIDEO_OUT "hdmi" CACHE STRING "Video output: hdmi, vga or composite")
-if(FRANK_VIDEO_OUT STREQUAL "vga" AND NOT FRANK_BOARD MATCHES "^(M1|M2|PC)$")
-    message(FATAL_ERROR "frank-c64: VGA is on M1, M2 and PC")
+# M2, PB and OP, composite on M2, the one-pin composite (cvbs) on PB
+# (FRANK PGA rev B).
+set(FRANK_VIDEO_OUT "hdmi" CACHE STRING "Video output: hdmi, vga, composite or cvbs")
+if(FRANK_VIDEO_OUT STREQUAL "vga" AND NOT FRANK_BOARD MATCHES "^(M1|M2|PB|OP)$")
+    message(FATAL_ERROR "frank-c64: VGA is on M1, M2, PB and OP")
 endif()
 if(FRANK_VIDEO_OUT STREQUAL "composite" AND NOT FRANK_BOARD STREQUAL "M2")
-    message(FATAL_ERROR "frank-c64: composite is on M2")
+    message(FATAL_ERROR "frank-c64: composite is on M2 (PB: cvbs, its one-pin composite)")
+endif()
+if(FRANK_VIDEO_OUT STREQUAL "cvbs" AND NOT FRANK_BOARD STREQUAL "PB")
+    message(FATAL_ERROR "frank-c64: the one-pin composite (cvbs) is on PB")
 endif()
 
 # Clocks (frank-idtech1's). Overclocked: 504 MHz, or the board's highest
@@ -92,7 +99,12 @@ if(FRANK_VIDEO_OUT STREQUAL "composite" AND NOT C64_OVERCLOCK)
     message(STATUS "frank-c64: composite runs at 504 MHz only: overclocked")   # frank-sdk gotchas/composite-504-only
     set(C64_OVERCLOCK ON)
 endif()
-if(C64_OVERCLOCK)
+if(FRANK_VIDEO_OUT STREQUAL "cvbs")
+    # 315 exact; 444 and 501 within 1.1 kHz on the subcarrier (frank-sdk cvbs.c)
+    set(C64_CVBS_MHZ 501 CACHE STRING "The one-pin composite's clock: 315, 444 or 501")
+    set(C64_CPU_MHZ ${C64_CVBS_MHZ})
+    set(FRANK_CPU_MHZ ${C64_CPU_MHZ})   # or frank-sdk sets its own 315
+elseif(C64_OVERCLOCK)
     if(FRANK_BOARD STREQUAL "TW")
         set(C64_CPU_MHZ 378)
     else()
@@ -108,7 +120,7 @@ set(C64_MHZ "" CACHE STRING "clk_sys in MHz (252, 378, 504) instead of C64_OVERC
 if(C64_MHZ)
     set(C64_CPU_MHZ ${C64_MHZ})
 endif()
-if(C64_CPU_MHZ GREATER_EQUAL 504)
+if(C64_CPU_MHZ GREATER_EQUAL 500)   # 504, and the one-pin composite's 501
     set(C64_VREG VREG_VOLTAGE_1_65)
 elseif(C64_CPU_MHZ GREATER_EQUAL 378)
     set(C64_VREG VREG_VOLTAGE_1_50)
@@ -130,7 +142,7 @@ endif()
 # object with a Lite one gives silent memory corruption, not a link error.
 if(FRANK_BOARD MATCHES "^(NA|NB)$")
     set(_accurate_default ON)
-elseif(C64_CPU_MHZ GREATER_EQUAL 504)
+elseif(C64_CPU_MHZ GREATER_EQUAL 500)   # 504, the one-pin composite's 501
     set(_accurate_default ON)
 else()
     set(_accurate_default OFF)
@@ -363,16 +375,27 @@ add_executable(frank-c64
     src/rp2350/input.cpp
     src/rp2350/psram_compat.c
     src/rp2350/fatfs_stdio.c
-    src/rp2350/disk_loader.c
     src/rp2350/profile.c
-    # the firmware UI: the welcome screen, the file browser, the settings
     src/rp2350/font6x8.c
-    src/rp2350/ui_gfx.c
-    src/rp2350/ui_key.c
+    # the menus (src/ui/, frank-nes's, frank-idtech1's and frank-build's, in
+    # the C64's look): the welcome screen, the file browser, the menu over the
+    # paused C64, the settings; their screen the emulator's SRAM (c64_mem.c)
     src/rp2350/ui_cfg.c
-    src/rp2350/ui_shell.c
-    src/rp2350/ui_files.c
-    src/rp2350/ui_menu.c
+    src/rp2350/c64_mem.c
+    src/rp2350/c64_ui.c
+    src/rp2350/ui_hal_pico.c
+    src/ui/gfx.c
+    src/ui/palette.c
+    src/ui/fonts.c
+    src/ui/pixfont.c
+    src/ui/theme.c
+    src/ui/ui_core.c
+    src/ui/c64info.c
+    src/ui/browser_view.c
+    src/ui/browser.c
+    src/ui/settings_ui.c
+    src/ui/ingame.c
+    src/ui/welcome.c
     # the emulator's RP2350 glue
     src/rp2350/Display_rp2350.cpp
     ${C64_GLUE_SOURCE}
@@ -391,7 +414,13 @@ add_executable(frank-c64
     src/1541gcr.cpp
 )
 
-target_include_directories(frank-c64 PRIVATE src src/rp2350)
+target_include_directories(frank-c64 PRIVATE src src/rp2350 src/ui)
+
+# the CRT look: frank-sdk's, on HSTX HDMI only
+set(C64_CRT 0)
+if(FRANK_VIDEO_OUT STREQUAL "hdmi" AND NOT FRANK_HDMI_BACKEND MATCHES "pio|murm" AND NOT FRANK_BOARD_VIDEO_BACKEND STREQUAL "pio")
+    set(C64_CRT 1)
+endif()
 
 target_compile_definitions(frank-c64 PRIVATE
     ${C64_DEFINES}
@@ -408,8 +437,10 @@ target_compile_definitions(frank-c64 PRIVATE
     # core 1 runs the video interrupt and the SID renderer; frank_core1_stack_used()
     # ("~C core1~") shows what it takes
     FRANK_CORE1_STACK=8192
-    # no 640x480 line buffers: the picture is 320x240
-    FRANK_VIDEO_NO_HIRES=1
+    # the menus are 640x480 (frank-sdk's line buffers that wide, no wider);
+    # the CRT look on HSTX HDMI (7 KB of tables)
+    FRANK_VIDEO_MAX_W=640
+    FRANK_VIDEO_CRT=${C64_CRT}
     FRANK_CONSOLE_LINE=256
 )
 

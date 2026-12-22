@@ -2,9 +2,10 @@
 #
 # release.sh - build the release images of frank-c64: ./release.sh [A.BB]
 #
-# Every stable frank-sdk board with a picture (M1 M2 NA NB FZ FN Z0 PC AF OL),
+# Every stable frank-sdk board with a picture (M1 M2 PB NA NB FZ FN Z0 OP AF OL),
 # each output it has (HDMI, plain DVI on the same image while the sound is
-# not on HDMI; VGA on M1/M2/PC, both back-ends on M2/PC; composite on M2),
+# not on HDMI; VGA on M1/M2/PB/OP, both back-ends on M2/PB/OP; composite on M2 and PB,
+# the one-pin composite on PB),
 # overclocked and not, USB as the keyboard/gamepad host; and the SID slave
 # of the Next (SL, SB) at each clock the master is built at.
 #
@@ -103,13 +104,13 @@ mkdir -p "$RELEASE_DIR"
 # SB for rev B) at every clock its master comes in.
 CONFIGS=()
 for oc in ON 252; do
-    for b in M1 M2 NA NB FZ FN Z0 PC AF OL; do CONFIGS+=("$b hdmi $oc"); done
-    CONFIGS+=("M2 vga $oc hstx" "M2 vga $oc pio" "PC vga $oc hstx" "PC vga $oc pio" "M1 vga $oc pio")
+    for b in M1 M2 PB NA NB FZ FN Z0 OP AF OL; do CONFIGS+=("$b hdmi $oc"); done
+    CONFIGS+=("M2 vga $oc hstx" "M2 vga $oc pio" "PB vga $oc hstx" "PB vga $oc pio" "OP vga $oc hstx" "OP vga $oc pio" "M1 vga $oc pio")
     CONFIGS+=("SL sid $oc" "SB sid $oc")
 done
-CONFIGS+=("M2 composite ON")
+CONFIGS+=("M2 composite ON" "PB cvbs ON")
 # Line-based alternatives to the 504 MHz accurate HDMI images.
-for b in M2 PC FZ FN OL AF; do CONFIGS+=("$b hdmi ON lite"); done
+for b in M2 PB OP FZ FN OL AF; do CONFIGS+=("$b hdmi ON lite"); done
 
 BUILD_COUNT=0
 FAILED=0

@@ -2,7 +2,7 @@
  * frank-c64 linker script: frank-sdk's ld/memmap_frank.ld with the hot
  * emulation path relocated into SRAM. Every difference from frank-sdk's
  * script is marked "frank-c64"; re-syncing against a newer frank-sdk means
- * copying its memmap_frank.ld over this file and re-applying the two hunks.
+ * copying its memmap_frank.ld over this file and re-applying the hunks.
  *
  * Why: the emulator otherwise executes from XIP flash behind the 16 KB
  * cache while a third of SRAM sits unused. Measured worth 14%
@@ -89,6 +89,11 @@ SECTIONS
          * FLASH ... we will include any thing excluded here in .data below by default */
         *(.init)
         *libgcc.a:cmse_nonsecure_call.o
+        /* frank-c64: the C++ library's templates, wherever they were
+         * instantiated (the hot units too), in flash: they are cold, and the
+         * hot units' SRAM code is lent to the menus' screen, where nothing
+         * the menus call may live (src/rp2350/c64_mem.c) */
+        *(.text._ZNSt* .text._ZNKSt* .text._ZSt* .text._ZN9__gnu_cxx* .text._ZNK9__gnu_cxx*)
         /* frank-sdk: mem* from libc.a and libg.a and the 64-bit divisions in RAM */
         /* frank-c64: the emulator's hot translation units are excluded here so
          * the .data rule below can claim them for SRAM. The linker assigns
@@ -300,6 +305,18 @@ SECTIONS
         . = ALIGN(4);
         __tbss_end = .;
 
+        /* frank-c64: the emulator's big arrays (EMU_BLOCK_BSS: the VIC's
+         * picture, the C64's RAM, the SID's queues) in one stretch: with
+         * the hot path above they are the menus' 640x480 screen while the
+         * menus are shown (src/rp2350/c64_mem.c) */
+        . = ALIGN(4);
+        __emu_bss_start__ = .;
+        *(.bss.emu_block*)
+        /* as much more as the screen still needs past the code's rows (the
+         * Next's builds: their SID is the slave's, its arrays are not here) */
+        . = MAX(., __emu_bss_start__ + (480 - (__emu_ram_text_end__ - __emu_ram_text_start__) / 640) * 640);
+        . = ALIGN(4);
+        __emu_bss_end__ = .;
         *(SORT_BY_ALIGNMENT(SORT_BY_NAME(.bss*)))
         *(.sram_bss*) /* frank-sdk */
         *(COMMON)
@@ -383,6 +400,9 @@ SECTIONS
 
     /* Check if data + heap + stack exceeds RAM limit */
     ASSERT(__StackLimit >= __HeapLimit, "region RAM overflowed")
+    /* frank-c64: the menus' 640x480 screen is rows of these two (c64_mem.c) */
+    ASSERT((__emu_bss_end__ - __emu_bss_start__) / 640 + (__emu_ram_text_end__ - __emu_ram_text_start__) / 640 >= 480,
+        "frank-c64: the emulator's arrays and SRAM code hold less than the menus' 640x480 screen")
     /* frank-sdk */
     PROVIDE(__frank_flash_reserve = LENGTH(FLASH));
     ASSERT(__flash_binary_end <= ORIGIN(FLASH) + __frank_flash_reserve,

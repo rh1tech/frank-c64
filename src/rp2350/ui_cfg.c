@@ -44,6 +44,8 @@ static void defaults(void) {
     ui_cfg.volume = 16;
     ui_cfg.joy_port = 2;
     ui_cfg.arrows_joystick = 1;
+    ui_cfg.crt_strength = 5;
+    ui_cfg.welcome = 1;
     snprintf(ui_cfg.dir, sizeof(ui_cfg.dir), "/c64");
 }
 
@@ -67,6 +69,9 @@ static void load(void) {
         else if (!strcmp(line, "palette")) ui_cfg.palette = !strcmp(v, "colodore");
         else if (!strcmp(line, "joy_port")) ui_cfg.joy_port = n == 1 ? 1 : 2;
         else if (!strcmp(line, "arrows_joystick")) ui_cfg.arrows_joystick = n != 0;
+        else if (!strcmp(line, "crt")) ui_cfg.crt = !strcmp(v, "scanlines") ? C64_CRT_SCANLINES : !strcmp(v, "grille") ? C64_CRT_GRILLE : C64_CRT_OFF;
+        else if (!strcmp(line, "crt_strength")) ui_cfg.crt_strength = n < 0 ? 0 : n > 10 ? 10 : n;
+        else if (!strcmp(line, "welcome")) ui_cfg.welcome = n != 0;
         else if (!strcmp(line, "autostart")) snprintf(ui_cfg.autostart, sizeof(ui_cfg.autostart), "%s", v);
         else if (!strcmp(line, "dir")) { if (v[0] == '/') snprintf(ui_cfg.dir, sizeof(ui_cfg.dir), "%s", v); }
         else if (!strcmp(line, "audio")) {
@@ -82,12 +87,15 @@ static void load(void) {
 static bool write(bool try_mark) {
     FIL f;
     if (f_open(&f, INI_PATH, FA_WRITE | FA_CREATE_ALWAYS) != FR_OK) return false;
+    static const char *const crt_names[C64_CRT_COUNT] = {"off", "scanlines", "grille"};
     f_printf(&f, "cpu_mhz=%d\npsram_mhz=%d\naudio=%s\nvolume=%d\nsid=%d\npalette=%s\n"
-                 "joy_port=%d\narrows_joystick=%d\nautostart=%s\ndir=%s\nclock_try=%d\n",
+                 "joy_port=%d\narrows_joystick=%d\ncrt=%s\ncrt_strength=%d\nwelcome=%d\n"
+                 "autostart=%s\ndir=%s\nclock_try=%d\n",
              ui_cfg.cpu_mhz, ui_cfg.psram_mhz,
              ui_audio_names[ui_cfg.audio < C64_AUDIO_COUNT ? ui_cfg.audio : 0], ui_cfg.volume,
              ui_cfg.sid_8580 ? 8580 : 6581, ui_cfg.palette ? "colodore" : "pepto",
-             ui_cfg.joy_port, ui_cfg.arrows_joystick, ui_cfg.autostart, ui_cfg.dir, try_mark ? 1 : 0);
+             ui_cfg.joy_port, ui_cfg.arrows_joystick, crt_names[ui_cfg.crt % C64_CRT_COUNT], ui_cfg.crt_strength,
+             ui_cfg.welcome, ui_cfg.autostart, ui_cfg.dir, try_mark ? 1 : 0);
     return f_close(&f) == FR_OK;
 }
 

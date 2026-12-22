@@ -27,6 +27,7 @@
  *  barriers, never on a lock the video interrupt could wait behind.
  */
 #include "sid_offload.h"
+#include "ram_placement.h"
 
 #include <string.h>
 
@@ -40,8 +41,8 @@ uint32_t sid_offload_last_stall_us, sid_offload_render_us;
 
 /* The job: core 0 fills events and want, sets `pending`; core 1 renders
  * into samples[next], sets `have` and clears `pending`. */
-static link_event_t __attribute__((aligned(4))) job_events[LINK_MAX_EVENTS];
-static int16_t __attribute__((aligned(4))) samples[2][LINK_MAX_SAMPLES + 2];
+static link_event_t __attribute__((aligned(4))) job_events[LINK_MAX_EVENTS] EMU_BLOCK_BSS(job_events);
+static int16_t __attribute__((aligned(4))) samples[2][LINK_MAX_SAMPLES + 2] EMU_BLOCK_BSS(samples);
 static volatile uint32_t job_count, job_want;
 static volatile bool job_pending;
 static volatile uint32_t have;        /* samples in samples[done], from the last render */

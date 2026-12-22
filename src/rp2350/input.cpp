@@ -21,7 +21,8 @@
  *  R-Alt are a joystick (a setting), else CRSR keys.
  *
  *  Hotkeys: F9 swaps the joystick port, F10 RESTORE, F11 the file browser,
- *  F12 the settings, Ctrl+Alt+Del resets the C64.
+ *  F12 the menu (a pad's Select + Start or Home too), Ctrl+Alt+Del resets
+ *  the C64.
  */
 #include "input.h"
 
@@ -204,24 +205,9 @@ static uint8_t pad_to_joy(uint32_t p) {
     return joy;
 }
 
-/* the pad as keys while a window is open (frank-idtech1's map) */
-static const struct { uint32_t bit; uint8_t usage; } pad_ui_keys[] = {
-    {FRANK_PAD_UP, 0x52}, {FRANK_PAD_DOWN, 0x51}, {FRANK_PAD_LEFT, 0x50}, {FRANK_PAD_RIGHT, 0x4F},
-    {FRANK_PAD_SOUTH, 0x28}, {FRANK_PAD_START, 0x28}, {FRANK_PAD_EAST, 0x29}, {FRANK_PAD_WEST, 0x2A},
-    {FRANK_PAD_L1, 0x4B}, {FRANK_PAD_R1, 0x4E}, {FRANK_PAD_SELECT, 0x45},
-};
-static uint32_t pad_ui_held;
-
-static void pad_ui_keys_poll(uint32_t buttons) {
-    for (const auto &k : pad_ui_keys) {
-        const bool down = (buttons & k.bit) != 0, was = (pad_ui_held & k.bit) != 0;
-        if (down != was) uq_put(k.usage, down);
-    }
-    pad_ui_held = buttons;
-}
-
-/* pad buttons that open the windows in the emulator: Select + Start opens
- * the file browser (the two together: neither alone is spent) */
+/* pad buttons that open the menu in the emulator: Select + Start (the two
+ * together: neither alone is spent) or Home; while the menus are shown they
+ * read the pads themselves (ui_hal_pico.c) */
 static bool pad_combo_was;
 
 /* ---- the poll ---- */
@@ -349,14 +335,10 @@ static void apply_modifiers_and_pads(void) {
     }
 
     /* the pad in the UI, and its way into the UI */
-    const uint32_t pad = frank_input_pad(0);
-    if (S.ui_mode) {
-        pad_ui_keys_poll(pad);
-    } else {
-        const bool combo = (pad & FRANK_PAD_SELECT) && (pad & FRANK_PAD_START);
-        if (combo && !pad_combo_was) S.files_request = true;
-        pad_combo_was = combo;
-    }
+    const uint32_t pad = frank_input_pad(0) | frank_input_pad(1);
+    const bool combo = ((pad & FRANK_PAD_SELECT) && (pad & FRANK_PAD_START)) || (pad & FRANK_PAD_HOME);
+    if (combo && !pad_combo_was && !S.ui_mode) S.settings_request = true;
+    pad_combo_was = combo;
 }
 
 extern "C" void input_init(void) {
@@ -383,7 +365,6 @@ extern "C" void input_set_ui_mode(bool ui) {
     /* keys held across the switch must not stay pressed on the other side */
     release_all();
     uq_head = uq_tail = 0;
-    pad_ui_held = 0;
     S.joystick1 = S.joystick2 = 0xFF;
 }
 

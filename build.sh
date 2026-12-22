@@ -1,6 +1,6 @@
 #!/bin/bash
 # frank-c64 — build for one board: ./build.sh [BOARD] [hid] [cmake options...]
-#   BOARD: M1 M2 NA NB FZ FN Z0 PC TW AF OL (the emulator), SL SB (the Next's SID slave);
+#   BOARD: M1 M2 PB NA NB FZ FN Z0 OP TW AF OL (the emulator), SL SB (the Next's SID slave);
 #          default M2
 #   default: the bench build, the USB CDC console on the native USB (~BOOT~,
 #            ~C help~; no USB input where the native port is the only host)
@@ -22,6 +22,7 @@ cd "$(dirname "$0")"
 export PICO_SDK_PATH
 BOARD=M2
 case "${1:-}" in [A-Za-z][A-Za-z0-9]) BOARD=$(echo "$1" | tr a-z A-Z); shift ;; esac
+[ "$BOARD" = PC ] && BOARD=OP   # Olimex PICO-PC: frank-sdk's OP
 HID=0
 if [ "${1:-}" = hid ]; then HID=1; shift; fi
 b=$(echo "$BOARD" | tr A-Z a-z)

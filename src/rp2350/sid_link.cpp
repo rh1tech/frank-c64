@@ -23,6 +23,7 @@
  */
 
 #include "../sysdeps.h"
+#include "ram_placement.h"
 #include "../SID.h"
 #include "../Prefs.h"
 #include "../board_config.h"
@@ -53,11 +54,11 @@ extern "C" { uint32_t sid_link_frame_cycle = 0; uint32_t sid_link_cycle_now(void
 static constexpr uint32_t SAMPLES_PER_FRAME = 882;
 
 
-static link_event_t __attribute__((aligned(4))) events[LINK_MAX_EVENTS];
+static link_event_t __attribute__((aligned(4))) events[LINK_MAX_EVENTS] EMU_BLOCK_BSS(events);
 static uint32_t     event_count;
 static uint32_t     events_dropped;
 
-static int16_t __attribute__((aligned(4))) rx_samples[LINK_MAX_SAMPLES + 2];
+static int16_t __attribute__((aligned(4))) rx_samples[LINK_MAX_SAMPLES + 2] EMU_BLOCK_BSS(rx_samples);
 
 class LinkRenderer : public SIDRenderer {
 public:

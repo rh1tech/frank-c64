@@ -20,7 +20,8 @@
 #include "pico/stdlib.h"
 #include "hardware/clocks.h"
 
-#include "ui.h"
+#include "font6x8.h"
+#include "video.h"
 
 /* ARMv8-M debug block. Addressed directly rather than through CMSIS so
  * this file does not depend on which core headers the SDK exposes. */
@@ -33,8 +34,8 @@
 #define DWT_CTRL_CYCCNTENA (1u << 0)
 #define DWT_UNLOCK_KEY    0xC5ACCE55u
 
-/* The UI's yellow: a palette entry the VIC never writes. */
-#define PROF_OVERLAY_COLOR U_VAL
+/* The C64's yellow over the picture */
+#define PROF_OVERLAY_COLOR 7
 
 uint32_t prof_acc[PROF_COUNT];
 uint32_t prof_mark;
@@ -226,13 +227,25 @@ void prof_report(void)
     work_worst = work_late = 0;
 }
 
+/* 6x8 text straight into the VIC's picture (video_row), over this frame */
+static void overlay_text(int x, int y, const char *t)
+{
+    for (; *t && x + 6 <= 320; t++, x += 6) {
+        const unsigned c = (unsigned char)*t;
+        if (c < 32 || c > 126) continue;
+        for (int r = 0; r < 8; r++)
+            for (int k = 0; k < 6; k++)
+                if (font6x8[c - 32][r] & (0x80 >> k)) video_row(y + r)[x + k] = PROF_OVERLAY_COLOR;
+    }
+}
+
 void prof_overlay(void)
 {
     if (overlay_l0[0] == '\0') {
         return;
     }
-    ui_text(2, 2, overlay_l0, PROF_OVERLAY_COLOR);
-    ui_text(2, 12, overlay_l1, PROF_OVERLAY_COLOR);
+    overlay_text(2, 2, overlay_l0);
+    overlay_text(2, 12, overlay_l1);
 }
 
 #endif /* PROFILE_ENABLED */

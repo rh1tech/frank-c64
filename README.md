@@ -27,9 +27,9 @@ Choose the board, video output and clock in the filename:
 
 `hdmi` sends HDMI with sound while the sound output is HDMI, and plain DVI
 (for older DVI monitors) while it is the board's DAC, the default; DVI from
-power-on. Del held at power-on brings DVI back and the sound off HDMI. On M1/M2/PC, `vga` is
+power-on. Del held at power-on brings DVI back and the sound off HDMI. On M1/M2/PB/OP, `vga` is
 the HSTX VGA backend and `vgapio` the PIO backend; M1 has PIO VGA only. M2
-also has `composite` at 504 MHz. Every image comes at 504 MHz
+also has `composite` at 504 MHz, PB `cvbs` (its one-pin composite) at 501. Every image comes at 504 MHz
 (overclocked) and 252 MHz; 378 MHz is a setting in the menu where the build
 can run it. On Z0 both USB-C sockets take a keyboard, a hub or a gamepad.
 
@@ -52,7 +52,8 @@ link) is frank-sdk's: `frank-sdk/docs/boards/<board>.md` has each one's pins.
 | `FZ` | FRANK Z0 | HDMI, DVI | TLV320, PCM5122 HAT, HDMI | PIO-USB | accurate at 504 MHz | core 1 |
 | `FN` | FRANK Nano | HDMI, DVI | HDMI | PIO-USB | accurate at 504 MHz | core 1 |
 | `Z0` | Waveshare RP2350-PiZero | HDMI (PIO), DVI | PCM5122 HAT, I2S module, PWM, HDMI | USB / PIO-USB, PS/2, NES | accurate at 504 MHz | core 1 |
-| `PC` | Olimex PICO-PC + Pico 2 | HDMI, DVI, VGA | PWM, HDMI | USB, PS/2, NES | accurate at 504 MHz | core 1 |
+| `PB` | FRANK PGA rev B (M2 pinout, one-pin composite) | HDMI, DVI, VGA, composite (one pin) | I2S DAC, PWM, HDMI | USB, PS/2, NES | accurate at 504 MHz | core 1 |
+| `OP` | Olimex PICO-PC + Pico 2 (`PC` before frank-sdk renamed it) | HDMI, DVI, VGA | PWM, HDMI | USB, PS/2, NES | accurate at 504 MHz | core 1 |
 | `OL` | Olimex RP2350pc | HDMI, DVI | ES8311, HDMI | USB | accurate at 504 MHz | core 1 |
 | `AF` | Adafruit Fruit Jam | HDMI, DVI | TLV320, HDMI | PIO-USB | accurate at 504 MHz | core 1 |
 
@@ -65,11 +66,30 @@ available memory limits what can be loaded.
 
 ## Screenshots
 
+The menus are 640x480 in 256 colours, in the C64's own look: its blue
+screen in its light blue border, its letters, what is chosen in reverse
+field, the breadbin badge's rainbow.
+
 ### Welcome screen
-The machine's power-on screen, about this board: clocks, outputs, where the
-SID renders, the keys. Eight seconds, or any key.
+A breadbin C64 and its 1541 turning in wireframe on the C64's blue screen in
+its light blue border, under FRANK C64 and the badge's rainbow. About seven
+seconds, or any button.
 
 ![Welcome](screenshots/screen1.png)
+
+### The file browser (F11)
+The card's folders on the left; the chosen file on the right as the C64
+would show it, on a 40-column C64 screen: a disk's directory as
+`LOAD"$",8` lists it, a BASIC program's listing, a cartridge's header.
+
+![File browser](screenshots/browser.png)
+
+### The menu (F12)
+Over the paused C64: resume, the files, the joystick's port, the disk or
+cartridge out, reset, settings.
+
+![Menu](screenshots/menu.png)
+![Settings](screenshots/settings.png)
 
 ### Commodore 64 BASIC
 
@@ -106,10 +126,10 @@ Options (cmake `-D...`):
 | Option | Default | What |
 |---|---|---|
 | `FRANK_BOARD` | `M2` | the board, above |
-| `FRANK_VIDEO_OUT` | `hdmi` | `hdmi`, `vga` (M1, M2, PC), `composite` (M2) |
+| `FRANK_VIDEO_OUT` | `hdmi` | `hdmi`, `vga` (M1, M2, PB, OP), `composite` (M2), `cvbs` (PB, 501 MHz) |
 | `FRANK_HDMI_BACKEND` | the board's | `murm`: plain DVI over PIO, for older DVI monitors (no HDMI sound) |
 | `FRANK_VGA_BACKEND` | the board's | `hstx` or `pio` where available |
-| `FRANK_CONSOLE` | `none` on M1/M2/PC, `uart` on NA/NB/TW/OL, `usb` elsewhere | `usb` takes the native port from the keyboard (the bench build) |
+| `FRANK_CONSOLE` | `none` on M1/M2/PB/OP, `uart` on NA/NB/TW/OL, `usb` elsewhere | `usb` takes the native port from the keyboard (the bench build) |
 | `C64_OVERCLOCK` | `ON` | 504 MHz; `OFF`: 378 MHz (252 where PIO HDMI needs it) |
 | `C64_MHZ` | unset | explicit clock override, e.g. `252` for a Next slave paired with a 252 MHz master |
 | `C64_ACCURATE` | `ON` on NA/NB and at 504 MHz, else `OFF` | Frodo SC: cycle-exact CPU, VIC-II and CIAs; 1541 CPU emulation is a separate option |
@@ -152,15 +172,15 @@ and verify CRC32 by reading the SD file back before renaming the partial
 file. Transfers are limited to 16 MiB and two minutes, with a five-second
 receive timeout. Load the uploaded image through F11 or `~C load /c64/game.d64~`.
 
-The settings live in `frank-c64.ini` at the card's root, written by the
-settings window: the sound output and volume, the SID model, the palette,
-the joystick port, the CPU and PSRAM clocks, a file to load at boot.
+The settings live in `frank-c64.ini` at the card's root, written when the
+menu closes after a change: the sound output and volume, the SID model, the
+palette, the CRT look, the joystick port, the CPU and PSRAM clocks, the
+welcome screen, a file to load at boot, the browser's folder.
 
 ## Welcome screen
 
-The animated FRANK C64 splash shows the board, memory, sound and video
-outputs for eight seconds. Any key skips to BASIC. With a configured
-autostart, the first key cancels it; another skips the remaining countdown.
+The C64 and its 1541 in wireframe (above). Any button skips it to BASIC;
+with a file to load at boot set, a button on it gives BASIC instead.
 
 ## Keys
 
@@ -188,8 +208,8 @@ C64: A S D F G H J K L : ;            C64: Z X C V B N M , . /
 |---|---|
 | F9 | swap the joystick port (1/2) |
 | F10 | RESTORE (NMI) |
-| F11, or Select+Start on a pad | the file browser |
-| F12 | the settings |
+| F11 | the file browser |
+| F12, or Select+Start or Home on a pad | the menu (the settings are in it) |
 | Ctrl+Alt+Del | reset the C64 |
 | cursor keys, right Ctrl / right Alt | joystick (a setting: off, they are the CRSR keys) |
 
@@ -198,19 +218,35 @@ the port chosen with F9 (port 2 by default), the second pad the other.
 
 ### The file browser (F11)
 
-Enter opens a directory or loads a file (a PRG runs, a disk is mounted and
-`LOAD"*",8,1` typed, a cartridge is inserted and the machine reset); M
-mounts a disk without loading; Backspace goes up; Delete deletes, after a
-request; Esc or F11 closes.
+Enter (a pad's A) opens a folder or loads a file: a PRG runs, a disk is
+inserted, `LOAD"*",8,1` typed and then `RUN`, a cartridge is inserted and
+the machine reset. Insert (X) inserts a disk without loading it. Esc (B)
+goes up a folder, and from the card's root back to the C64; F11 (Start)
+goes back from anywhere, F12 to the menu. Typing a name's first letters
+jumps to it.
 
-### The settings (F12)
+### The menu and the settings (F12)
 
-Audio (device, volume, SID model), Video (palette), Input (joystick port,
-cursor keys), Drive (eject, remove the cartridge, show drive mode), System (CPU and PSRAM
-clocks from the next start, the file to load at boot, a restart), Save
-settings, Reset C64. A clock that fails to boot comes back to the build's
-by itself. Select HDMI audio for a TV or monitor; for VGA or composite,
-use an available DAC, codec or PWM output instead.
+The menu over the paused C64: Resume, the file browser, the joystick's port,
+the disk or the cartridge out, Reset the C64, Settings. Settings: Picture
+(palette, the CRT look on HSTX HDMI: scanlines or an aperture grille),
+Sound (output, volume, SID model), Controls (joystick port, cursor keys),
+Drive (what is in it, drive mode), System (CPU and PSRAM clocks from the
+next start, the welcome screen, the file to load at boot, a restart, the
+clocks running, the version). What changes is put to work when the menu
+closes, and saved; new clocks restart the board. A clock that fails to
+boot comes back to the build's by itself. Select HDMI audio for a TV or
+monitor; for VGA or composite, use an available DAC, codec or PWM output
+instead.
+
+The menus' 640x480 screen takes 300 KB of SRAM, more than is free while the
+C64 runs: its rows are the emulator's own SRAM (the VIC's picture, the C64's
+RAM, the SID's queues and the hot code), put aside in PSRAM (the code
+loaded again from flash) while the menus are shown, as frank-idtech1 and
+frank-build do (`src/rp2350/c64_mem.c`). On an output without 640x480
+(composite, VGA through DispHSTX) the menus are halved onto its 320x240.
+`tools/host_render.sh` renders them on the desktop (`SD=` a copy of the
+card).
 
 ### The console (the bench build)
 

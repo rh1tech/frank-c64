@@ -13,6 +13,7 @@
  */
 
 #include "Display_rp2350.h"
+#include "ram_placement.h"
 #include "../board_config.h"
 
 extern "C" {
@@ -33,7 +34,7 @@ static uint8_t* led_state = (uint8_t*)&__led_state; // Drive LED states
 // Word-aligned: the HDMI scan-out path copies this a word at a time
 // (drivers/HDMI.c copy_scanline). DISPLAY_X and C64_CROP_LEFT are both
 // multiples of 4, so every line start stays aligned once the base is.
-alignas(4) uint8_t g_pixels[DISPLAY_X * DISPLAY_Y];
+alignas(4) uint8_t g_pixels[DISPLAY_X * DISPLAY_Y] EMU_BLOCK_BSS(g_pixels);
 // frank-sdk's video output reads the visible 320x240 window of it straight
 // from here (video.c): nothing is copied.
 

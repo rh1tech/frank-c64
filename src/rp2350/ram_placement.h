@@ -58,4 +58,14 @@
 #define EMU_RAM_DATA
 #endif
 
+/*
+ * The emulator's big arrays, gathered into one stretch of .bss
+ * (memmap_c64.ld, __emu_bss_start__.. __emu_bss_end__): with the hot code
+ * they are lent to the menus' 640x480 screen while the menus are shown, put
+ * aside in PSRAM meanwhile (c64_mem.c). Only what nothing reads or writes
+ * while the menus are up: core 0's emulation, core 1's SID renderer (held
+ * off meanwhile), never an interrupt.
+ */
+#define EMU_BLOCK_BSS(name) __attribute__((section(".bss.emu_block." #name)))
+
 #endif /* RAM_PLACEMENT_H */

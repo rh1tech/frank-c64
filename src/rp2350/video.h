@@ -10,8 +10,8 @@
  *  (C64_CROP_LEFT, C64_CROP_TOP), 2x2 at 640x480, straight from that buffer:
  *  frank-sdk's row callback hands it a row pointer and nothing is copied.
  *
- *  Palette entries 0..15 are the C64's (Pepto or Colodore), 16..31 the
- *  firmware UI's (ui.h), the rest unused.
+ *  Palette entries 0..15 are the C64's (Pepto or Colodore); the menus have
+ *  all 256 of their own while they are shown (video_set_ui).
  */
 #ifndef VIDEO_H
 #define VIDEO_H
@@ -43,6 +43,27 @@ uint32_t video_frame_count(void);
 
 /* "HDMI", "VGA", "TV" or "DVI": the output this build has. */
 const char *video_output_name(void);
+
+/* The C64 colour i (0..15) of the palette chosen, 0xRRGGBB */
+uint32_t video_c64_colour(int i);
+/* Until the next vertical blank (50 ms at most) */
+void video_wait_vblank(void);
+
+/* The menus' 640x480 (on) or the C64's picture (off), from a vertical blank
+ * through a black palette; their rows are c64_mem.c's. false: no menus here.
+ * An output without 640x480 shows them halved (video_ui_halved). */
+bool video_set_ui(bool on);
+bool video_ui(void);
+bool video_ui_halved(void);
+/* the menus' 256 colours (RGB triplets), shown from the next vertical blank */
+void video_set_ui_palette(const uint8_t *rgb);
+/* core 1's SID renderer held off (true: returns once it is out of it) or let go */
+void video_emu_hold(bool on);
+
+/* The CRT look on the C64's picture (frank-sdk's FRANK_CRT_*, strength
+ * 0..10): HSTX HDMI in a build with FRANK_VIDEO_CRT */
+bool video_crt_available(void);
+void video_set_crt(int mode, int strength);
 
 #ifdef __cplusplus
 }

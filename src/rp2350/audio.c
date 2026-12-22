@@ -6,6 +6,7 @@
  *  SPDX-License-Identifier: GPL-2.0-or-later
  */
 #include "audio.h"
+#include "ram_placement.h"
 
 #include <stdio.h>
 #include <string.h>
@@ -21,7 +22,7 @@
 /* The SID's ring: a power of two of stereo frames. Large enough for a frame
  * that arrived late and the offloaded renderer's one-frame pipeline. */
 #define RING 4096
-static uint32_t ring[RING];
+static uint32_t ring[RING] EMU_BLOCK_BSS(ring);
 static volatile uint32_t ring_w, ring_r;
 
 /* two frames of lead before the first sample: the offloaded renderer's

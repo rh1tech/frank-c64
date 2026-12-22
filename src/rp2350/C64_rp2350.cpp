@@ -23,6 +23,7 @@
  */
 
 #include "../sysdeps.h"
+#include "ram_placement.h"
 #include "../C64.h"
 #include "../CPUC64.h"
 #include "../VIC.h"
@@ -79,9 +80,9 @@ bool c64_has_cartridge;
 
 // External display pointer
 static Display *g_display = nullptr;
-static uint8_t g_RAM[C64_RAM_SIZE] __aligned(4);
-static uint8_t g_RAM1541[DRIVE_RAM_SIZE] __aligned(4);
-static uint8_t g_Color[COLOR_RAM_SIZE] __aligned(4);
+static uint8_t g_RAM[C64_RAM_SIZE] __aligned(4) EMU_BLOCK_BSS(g_RAM);
+static uint8_t g_RAM1541[DRIVE_RAM_SIZE] __aligned(4) EMU_BLOCK_BSS(g_RAM1541);
+static uint8_t g_Color[COLOR_RAM_SIZE] __aligned(4) EMU_BLOCK_BSS(g_Color);
 
 /*
  *  C64 Constructor (simplified for RP2350)
