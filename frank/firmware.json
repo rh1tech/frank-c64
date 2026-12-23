@@ -1,0 +1,104 @@
+{
+  "$schema": "https://raw.githubusercontent.com/rh1tech/frank-firmware/main/schema/firmware.schema.json",
+  "schema": 1,
+  "slug": "frank-c64",
+  "name": "frank-c64",
+  "category": "console",
+  "authors": [
+    "Mikhail Matveev",
+    "DnCraptor"
+  ],
+  "psram": "optional",
+  "audio": [
+    "PWM",
+    "I2S"
+  ],
+  "text": {
+    "en": {
+      "excerpt": "A Commodore 64. Loads .d64, .t64 and .crt images from the SD card. Based on Frodo.",
+      "summary": "A Commodore 64. Loads .d64, .t64 and .crt images from the SD card. Based on Frodo.",
+      "history": "Released in 1982, the Commodore 64 became the best-selling single computer model in history — Guinness lists somewhere between 12.5 and 17 million units. It put real computing inside the home for under $600, ran a software library that arguably invented PC gaming, and produced the SID sound chip whose composers — Rob Hubbard, Martin Galway, Jeroen Tel — are still cited as influences in modern chiptune. frank-c64 keeps that 6510 + SID combination intact on a chip the size of a coin.",
+      "highlights": [
+        "Frodo Lite by default; cycle-accurate Frodo SC available as a build option.",
+        "6510 CPU and SID 6581 / 8580 sound emulation.",
+        "HDMI or VGA output, mutually exclusive at build.",
+        "I2S or PWM audio, selectable at build.",
+        "PS/2 keyboard, USB HID keyboard / gamepad, NES/SNES gamepads.",
+        "Cartridge, REU, and disk image support; embedded Basic / Char / Kernal ROMs."
+      ]
+    },
+    "ru": {
+      "excerpt": "Commodore 64. Читает с SD-карты образы .d64, .t64 и .crt. В основе Frodo.",
+      "summary": "Commodore 64. Читает с SD-карты образы .d64, .t64 и .crt. В основе Frodo.",
+      "history": "Commodore 64, представленный в 1982 году, считается самой продаваемой моделью персонального компьютера в истории — по данным Guinness, его тираж составил от 12,5 до 17 миллионов экземпляров. Машина стоила менее 600 долларов и сделала персональные вычисления массовыми. Её программная библиотека во многом сформировала современный PC-гейминг, а звуковой чип SID и композиторы, работавшие на нём (Rob Hubbard, Martin Galway, Jeroen Tel), до сих пор остаются ориентирами для современной chiptune-сцены. Прошивка frank-c64 сохраняет работу связки процессора 6510 и звукового чипа SID.",
+      "highlights": [
+        "По умолчанию используется Frodo Lite; цикл-точный Frodo SC доступен как опция сборки.",
+        "Эмуляция процессора 6510 и звуковых чипов SID 6581 и 8580.",
+        "Вывод изображения по HDMI или VGA (выбирается при сборке, взаимоисключаемые режимы).",
+        "Вывод звука по I2S или PWM (выбирается при сборке).",
+        "Поддержка PS/2-клавиатуры, USB HID-клавиатуры и геймпадов, NES- и SNES-геймпадов.",
+        "Поддержка картриджей, REU и образов дисков; встроенные ROM Basic, Char и Kernal."
+      ]
+    },
+    "uk": {
+      "excerpt": "Commodore 64. Читає з SD-картки образи .d64, .t64 і .crt. В основі Frodo.",
+      "summary": "Commodore 64. Читає з SD-картки образи .d64, .t64 і .crt. В основі Frodo.",
+      "history": "Commodore 64, представлений 1982 року, вважається найбільш продаваною моделлю персонального комп’ютера в історії — за даними Guinness, його наклад склав від 12,5 до 17 мільйонів екземплярів. Машина коштувала менш як 600 доларів і зробила персональні обчислення масовими. Її програмна бібліотека багато в чому сформувала сучасний PC-гейминг, а звуковий чип SID та композитори, що працювали на ньому (Rob Hubbard, Martin Galway, Jeroen Tel), досі залишаються орієнтирами для сучасної chiptune-сцени. Прошивка frank-c64 зберігає роботу зв’язки процесора 6510 та звукового чипа SID.",
+      "highlights": [
+        "За замовчуванням використовується Frodo Lite; цикл-точний Frodo SC доступний як опція складання.",
+        "Емуляція процесора 6510 та звукових чипів SID 6581 і 8580.",
+        "Виведення зображення по HDMI або VGA (вибирається при складанні, взаємовиключні режими).",
+        "Виведення звуку по I2S або PWM (вибирається при складанні).",
+        "Підтримка PS/2-клавіатури, USB HID-клавіатури та геймпадів, NES- і SNES-геймпадів.",
+        "Підтримка картриджів, REU та образів дисків; вбудовані ROM Basic, Char та Kernal."
+      ]
+    },
+    "be": {
+      "excerpt": "Commodore 64. Чытае з SD-карткі вобразы .d64, .t64 і .crt. У аснове Frodo.",
+      "summary": "Commodore 64. Чытае з SD-карткі вобразы .d64, .t64 і .crt. У аснове Frodo.",
+      "history": "Commodore 64, прадстаўлены ў 1982 годзе, лічыцца самай прадаванай мадэллю персанальнага кампутара ў гісторыі — паводле дадзеных Guinness, яго наклад склаў ад 12,5 да 17 мільёнаў экзэмпляраў. Машына каштавала менш за 600 долараў і зрабіла персанальныя вылічэнні масавымі. Яе праграмная бібліятэка шмат у чым сфармавала сучасны PC-гейминг, а гукавы чып SID і кампазітары, што працавалі на ім (Rob Hubbard, Martin Galway, Jeroen Tel), дагэтуль застаюцца арыенцірамі для сучаснай chiptune-сцэны. Прашыўка frank-c64 захоўвае працу звязкі працэсара 6510 і гукавога чыпа SID.",
+      "highlights": [
+        "Па змаўчанні выкарыстоўваецца Frodo Lite; цыкл-дакладны Frodo SC даступны як опцыя зборкі.",
+        "Эмуляцыя працэсара 6510 і гукавых чыпаў SID 6581 і 8580.",
+        "Вывад выявы па HDMI або VGA (выбіраецца пры зборцы, узаемавыключныя рэжымы).",
+        "Вывад гуку па I2S або PWM (выбіраецца пры зборцы).",
+        "Падтрымка PS/2-клавіятуры, USB HID-клавіятуры і геймпадаў, NES- і SNES-геймпадаў.",
+        "Падтрымка картрыджаў, REU і вобразаў дыскаў; убудаваныя ROM Basic, Char і Kernal."
+      ]
+    },
+    "de": {
+      "excerpt": "Ein Commodore 64. Lädt .d64-, .t64- und .crt-Images von der SD-Karte. Basiert auf Frodo.",
+      "summary": "Ein Commodore 64. Lädt .d64-, .t64- und .crt-Images von der SD-Karte. Basiert auf Frodo.",
+      "history": "Der 1982 erschienene Commodore 64 wurde laut Guinness mit zwischen 12,5 und 17 Millionen Stück das meistverkaufte Einzelmodell eines Computers in der Geschichte. Er brachte echte Datenverarbeitung für unter 600 US-Dollar ins Wohnzimmer, lief auf einer Software-Bibliothek, die das PC-Gaming maßgeblich erfand, und brachte den SID-Soundchip hervor — dessen Komponisten Rob Hubbard, Martin Galway und Jeroen Tel die moderne Chiptune-Szene bis heute prägen. frank-c64 erhält die Kombination aus 6510 und SID auf einem münzgroßen Chip.",
+      "highlights": [
+        "Standardmäßig Frodo Lite; zyklusgenauer Frodo SC als Build-Option verfügbar.",
+        "6510-CPU und SID-6581- / 8580-Soundemulation.",
+        "HDMI- oder VGA-Ausgabe (zur Build-Zeit gegenseitig ausschließend wählbar).",
+        "I2S- oder PWM-Audio, zur Build-Zeit auswählbar.",
+        "PS/2-Tastatur, USB-HID-Tastatur und -Gamepads, NES-/SNES-Gamepads.",
+        "Cartridge-, REU- und Disk-Image-Unterstützung; eingebettete Basic-/Char-/Kernal-ROMs."
+      ]
+    }
+  },
+  "screenshots": [
+    "screens/screen1.png",
+    "screens/screen2.png",
+    "screens/screen3.png",
+    "screens/screen4.png"
+  ],
+  "entries": [
+    {
+      "id": "c64",
+      "title": "Commodore 64",
+      "description": "A Commodore 64 (PAL) on Frodo4 with SID sound over I2S or PWM. Loads D64 and D81 disk images from the SD card.",
+      "controls": "PS/2 or USB keyboard, NES/SNES/USB pad. F9: swap port, F10: disks, F11: RESTORE.",
+      "cover": "cover.png",
+      "coverCredit": {
+        "source": "[File:Commodore-64-Computer-FL.jpg](https://commons.wikimedia.org/wiki/File:Commodore-64-Computer-FL.jpg)",
+        "author": "Evan-Amos",
+        "licence": "Public domain",
+        "notes": "Commodore 64 breadbin; BiRefNet cutout; Commons file: Commodore-64-Computer-FL.jpg"
+      }
+    }
+  ]
+}
