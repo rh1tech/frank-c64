@@ -146,6 +146,12 @@ static void cmd_upload(const char *a) {
     upload_pending = true;
 }
 
+bool console_upload_poll(void) {
+    if (!upload_pending) return false;
+    upload_pending = false;
+    return console_upload(upload_request);
+}
+
 /* ~C key TOKEN...~: keystrokes from the console, for the bench (tools/keys.py).
  * A token is a key's name, tapped (down, then up three polls later); +name
  * holds it, -name releases it, name*N taps it N times. Names: a-z, 0-9,
@@ -270,10 +276,7 @@ int main(void) {
 
         /* Console commands also run inside audio_pace(): do slow transfers
          * here, outside its deadline and the measured emulation frame. */
-        if (upload_pending) {
-            upload_pending = false;
-            if (console_upload(upload_request)) audio_resume();
-        }
+        if (console_upload_poll()) audio_resume();
 
         if (input_take_files_request()) c64_ui_menu(true);
         if (input_take_settings_request()) c64_ui_menu(false);

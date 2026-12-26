@@ -27,6 +27,11 @@ FRESULT f_stat(const TCHAR *path, FILINFO *info)
     (void)path; (void)info;
     return destination ? FR_OK : FR_NO_FILE;
 }
+FRESULT f_mkdir(const TCHAR *path)
+{
+    (void)path;
+    return FR_EXIST;
+}
 FRESULT f_open(FIL *file, const TCHAR *path, BYTE mode)
 {
     (void)file; (void)path;

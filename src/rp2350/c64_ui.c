@@ -22,6 +22,7 @@
 #include "c64_api.h"
 #include "c64_mem.h"
 #include "c64_roms.h"
+#include "console_upload.h"
 #include "ff.h"
 #include "frank/platform.h"
 #include "frank/storage.h"
@@ -264,7 +265,9 @@ void c64_ui_need_roms(void) {
     ui_cfg_boot_ok();   /* not the clocks' fault */
     printf("roms: waiting for them in " C64_ROMS_DIR "\n");
     for (uint32_t t = 0;; t++) {
+        frank_watchdog_feed();
         frank_console_poll(NULL, NULL);
+        console_upload_poll();   /* the bench can send the ROMs: tools/upload.py */
         sleep_ms(20);
         if (t % 100 != 99) continue;
         f_unmount("");

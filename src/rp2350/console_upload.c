@@ -40,11 +40,18 @@ bool console_upload(const char *args)
 
     FILINFO info;
     FRESULT r = f_stat(args, &info);
-    if (r != FR_NO_FILE) {
+    if (r != FR_NO_FILE && r != FR_NO_PATH) {
         printf("UPLOAD ERROR destination exists or cannot be checked (%d)\n", r);
         return false;
     }
     char partial[UPLOAD_PATH + 8];
+    /* its folders */
+    snprintf(partial, sizeof(partial), "%s", args);
+    for (char *p = strchr(partial + 1, '/'); p; p = strchr(p + 1, '/')) {
+        *p = 0;
+        f_mkdir(partial);
+        *p = '/';
+    }
     snprintf(partial, sizeof(partial), "%s.upload", args);
     FIL file;
     r = f_open(&file, partial, FA_WRITE | FA_CREATE_NEW);
