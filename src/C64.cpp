@@ -51,10 +51,9 @@ bool IsFrodoSC = false;
 
 
 // Builtin ROMs
-#include "Basic_ROM.h"
-#include "Kernal_ROM.h"
-#include "Char_ROM.h"
-#include "1541_ROM.h"
+// (Frodo's Basic_ROM.h, Kernal_ROM.h, Char_ROM.h and 1541_ROM.h are not in this
+// repository. This desktop file is not built; the port reads the ROMs from the
+// SD card, src/rp2350/c64_roms.c.)
 
 
 // Snapshot magic header

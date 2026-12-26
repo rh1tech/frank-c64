@@ -21,16 +21,21 @@
 #include "board_config.h"
 #include "c64_api.h"
 #include "c64_mem.h"
+#include "c64_roms.h"
+#include "ff.h"
 #include "frank/platform.h"
+#include "frank/storage.h"
 #include "frank/video.h"
 #include "hardware/clocks.h"
 #include "hardware/structs/qmi.h"
 #include "input.h"
+#include "pico/time.h"
 #include "sid_offload.h"
 #include "ui.h"
 #include "ui/browser.h"
 #include "ui/c64info.h"
 #include "ui/ingame.h"
+#include "ui/need_roms.h"
 #include "ui/settings_ui.h"
 #include "ui/ui_core.h"
 #include "ui/welcome.h"
@@ -252,6 +257,19 @@ bool c64_ui_welcome(const char *notice) {
     const bool cut = welcome_run(&c);
     screen_off();
     return !cut;
+}
+
+void c64_ui_need_roms(void) {
+    if (screen_on()) need_roms_draw("Commodore 64", C64_ROMS_DIR, c64_roms_files);
+    ui_cfg_boot_ok();   /* not the clocks' fault */
+    printf("roms: waiting for them in " C64_ROMS_DIR "\n");
+    for (uint32_t t = 0;; t++) {
+        frank_console_poll(NULL, NULL);
+        sleep_ms(20);
+        if (t % 100 != 99) continue;
+        f_unmount("");
+        if (frank_sd_mount() == FR_OK && c64_roms_load()) frank_reboot_clean(false);
+    }
 }
 
 /* ---- over the C64 ---- */

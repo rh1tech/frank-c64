@@ -24,6 +24,7 @@
 #include "board_config.h"
 #include "c64_mem.h"
 #include "c64_api.h"
+#include "c64_roms.h"
 #include "console_upload.h"
 #include "frank/platform.h"
 #include "frank/storage.h"
@@ -223,7 +224,11 @@ int main(void) {
         f_unmount("");
         sd_card_ok = frank_sd_mount() == FR_OK;
     }
-    if (sd_card_ok) f_mkdir("/c64");
+    if (sd_card_ok) {
+        f_mkdir("/c64");
+        f_mkdir(C64_ROMS_DIR);
+    }
+    const bool roms_ok = sd_card_ok && c64_roms_load();
 
     /* the picture (core 1), the sound, the inputs */
     video_init();
@@ -242,6 +247,7 @@ int main(void) {
     /* the menus (their screen is the emulator's SRAM: c64_mem.c), the
      * welcome screen: a button on it gives BASIC instead of the autostart */
     c64_ui_init();
+    if (!roms_ok) c64_ui_need_roms();
     const bool autostart = c64_ui_welcome(ui_clocks_reverted ? "CLOCKS" : NULL) && ui_cfg.autostart[0] && sd_card_ok;
 
     c64_init();

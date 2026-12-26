@@ -48,7 +48,8 @@ extern "C" {
 
 // Platform-specific
 #include "Display_rp2350.h"
-#include "ROM_data.h"
+#include "../board_config.h"
+#include "c64_roms.h"
 #include "profile.h"
 
 #if C64_SID_OFFLOAD
@@ -88,91 +89,11 @@ static uint8_t g_Color[COLOR_RAM_SIZE] __aligned(4) EMU_BLOCK_BSS(g_Color);
  *  C64 Constructor (simplified for RP2350)
  */
 
-#if EMUL_1541_PROC
-
 /*
- *  ROM set for processor-level 1541 emulation.
- *
- *  The port normally ships c64_fast_reset_rom, which is a KERNAL with
- *  Frodo's eight $f2 IEC traps already applied, and c64_1541_rom, which
- *  is a drive ROM with three of Frodo's five drive patches applied.
- *  That combination makes DOS-level emulation work with no drive CPU at
- *  all - and makes processor-level emulation *impossible*, silently:
- *
- *   - Every KERNAL IEC routine is a trap, so the C64 never puts a single
- *     bit on the serial bus. It calls IEC::Out() instead, and with
- *     Emul1541Proc set IEC has deliberately destroyed its drive objects,
- *     so the call returns ST_TIMEOUT and the C64 says ?DEVICE NOT
- *     PRESENT - while a perfectly good emulated 1541 sits there with the
- *     disk mounted, waiting for an ATN that is never asserted.
- *   - The drive ROM is missing the write-sector and format-track
- *     patches, which Frodo implements as traps rather than in GCR.
- *
- *  Neither is visible from outside: the failure is a stock C64 error
- *  message, of the kind you would get from an unplugged drive.
- *
- *  So for these builds the ROMs are rebuilt from the *unpatched*
- *  built-ins: KERNAL with only the fast-reset patch, drive ROM with all
- *  five drive patches and none of the IEC ones. Costs 24 KB of SRAM,
- *  and only in a build that asked for this.
+ *  The ROMs come from the SD card (c64_roms.c), patched there: with
+ *  EMUL_1541_PROC the KERNAL keeps its serial bus routines, so that the C64
+ *  drives the bus the emulated drive listens to.
  */
-alignas(4) static uint8_t patched_kernal[KERNAL_ROM_SIZE];
-alignas(4) static uint8_t patched_drive_rom[DRIVE_ROM_SIZE];
-
-static void apply_patch(uint8_t *rom, const uint8_t *builtin, uint16_t offset,
-                        unsigned size, const uint8_t *patch)
-{
-    // Only if the original bytes are there - a mismatch means this is
-    // not the ROM the offsets were measured against, and patching it
-    // anyway would corrupt whatever is really at that address.
-    if (memcmp(rom + offset, builtin + offset, size) == 0) {
-        memcpy(rom + offset, patch, size);
-    }
-}
-
-static void build_1541_roms()
-{
-    memcpy(patched_kernal, BuiltinKernalROM, KERNAL_ROM_SIZE);
-    memcpy(patched_drive_rom, BuiltinDriveROM, DRIVE_ROM_SIZE);
-
-    // Fast reset: skip the memory test. Kept because the port advertises
-    // it, and it is independent of which IEC path is in use.
-    static const uint8_t fast_reset[]         = { 0xa0, 0x00 };
-    static const uint8_t fast_reset_drive_1[] = { 0xfb, 0x4c, 0xc9, 0xea };
-    static const uint8_t fast_reset_drive_2[] = { 0x4c, 0xea, 0xea };
-    static const uint8_t fast_reset_drive_3[] = { 0x4c, 0x22, 0xeb };
-    static const uint8_t fast_reset_drive_4[] = { 0xea, 0xea, 0xa9, 0x00 };
-
-    apply_patch(patched_kernal, BuiltinKernalROM, 0x1d84, sizeof fast_reset, fast_reset);
-    apply_patch(patched_drive_rom, BuiltinDriveROM, 0x2ab1, sizeof fast_reset_drive_1, fast_reset_drive_1);
-    apply_patch(patched_drive_rom, BuiltinDriveROM, 0x2ad1, sizeof fast_reset_drive_2, fast_reset_drive_2);
-    apply_patch(patched_drive_rom, BuiltinDriveROM, 0x2b00, sizeof fast_reset_drive_3, fast_reset_drive_3);
-    apply_patch(patched_drive_rom, BuiltinDriveROM, 0x2af2, sizeof fast_reset_drive_4, fast_reset_drive_4);
-
-    // Drive traps. Frodo needs all of these whichever IEC path is used:
-    // the checksum skips, the DOS idle loop that lets the drive CPU be
-    // skipped when it has nothing to do, and write/format which are not
-    // implemented in GCR.
-    static const uint8_t drive_no_checksum[] = { 0xea, 0xea };
-    static const uint8_t drive_idle_loop[]   = { 0xf2, 0x00 };
-    static const uint8_t drive_write_sector[]= { 0x20, 0xf2, 0xf5, 0xf2, 0x01 };
-    static const uint8_t drive_format_track[]= { 0xf2, 0x02 };
-
-    apply_patch(patched_drive_rom, BuiltinDriveROM, 0x2ae4, sizeof drive_no_checksum, drive_no_checksum);
-    apply_patch(patched_drive_rom, BuiltinDriveROM, 0x2ae8, sizeof drive_no_checksum, drive_no_checksum);
-    apply_patch(patched_drive_rom, BuiltinDriveROM, 0x2c9b, sizeof drive_idle_loop, drive_idle_loop);
-    apply_patch(patched_drive_rom, BuiltinDriveROM, 0x3594, sizeof drive_write_sector, drive_write_sector);
-    apply_patch(patched_drive_rom, BuiltinDriveROM, 0x3b0c, sizeof drive_format_track, drive_format_track);
-
-    // Deliberately NOT applied: the eight $f2 IEC patches at $0d23,
-    // $0d36, $0d40, $0dbe, $0dcc, $0def, $0e03, $0e13. Leaving the
-    // KERNAL alone there is the whole point - it makes the C64 drive the
-    // serial bus for real, which is what the emulated drive is listening
-    // for.
-}
-
-#endif  // EMUL_1541_PROC
-
 
 C64::C64() : quit_requested(false), prefs_editor_requested(false), load_snapshot_requested(false)
 {
@@ -180,16 +101,10 @@ C64::C64() : quit_requested(false), prefs_editor_requested(false), load_snapshot
 
     RAM = g_RAM;
     RAM1541 = g_RAM1541;
-    Basic = BuiltinBasicROM;
-    Char = BuiltinCharROM;
-#if EMUL_1541_PROC
-    build_1541_roms();
-    Kernal = patched_kernal;
-    ROM1541 = patched_drive_rom;
-#else
-    Kernal = c64_fast_reset_rom;
-    ROM1541 = c64_1541_rom;
-#endif
+    Basic = c64_rom_basic;
+    Kernal = c64_rom_kernal;
+    Char = c64_rom_char;
+    ROM1541 = c64_rom_1541;
     // Color RAM in regular SRAM for fast VIC access
     Color = g_Color;
 
@@ -294,79 +209,13 @@ void C64::init_memory()
 
 
 /*
- *  Apply ROM patch
- *
-
-static void apply_patch(bool apply, uint8_t *rom, const uint8_t *builtin,
-                        uint16_t offset, unsigned size, const uint8_t *patch)
-{
-    if (apply) {
-        if (memcmp(rom + offset, builtin + offset, size) == 0) {
-            memcpy(rom + offset, patch, size);
-        }
-    } else {
-        if (memcmp(rom + offset, patch, size) == 0) {
-            memcpy(rom + offset, builtin + offset, size);
-        }
-    }
-}
-
-
-/*
- *  Patch ROMs for fast reset and IEC emulation
+ *  The ROMs are patched as they are read (c64_roms.c)
  */
 
 void C64::patch_roms(bool fast_reset, bool emul_1541_proc)
 {
-    /*
-    // Fast reset patch - skip RAM test
-    static const uint8_t fast_reset_patch[] = { 0xa0, 0x00 };
-    apply_patch(fast_reset, Kernal, BuiltinKernalROM, 0x1d84,
-                sizeof(fast_reset_patch), fast_reset_patch);
-
-    // IEC patches for non-processor-level disk emulation
-    static const uint8_t iec_patch_1[] = { 0xf2, 0x00 };  // IECOut
-    static const uint8_t iec_patch_2[] = { 0xf2, 0x01 };  // IECOutATN
-    static const uint8_t iec_patch_3[] = { 0xf2, 0x02 };  // IECOutSec
-    static const uint8_t iec_patch_4[] = { 0xf2, 0x03 };  // IECIn
-    static const uint8_t iec_patch_5[] = { 0xf2, 0x04 };  // IECSetATN
-    static const uint8_t iec_patch_6[] = { 0xf2, 0x05 };  // IECRelATN
-    static const uint8_t iec_patch_7[] = { 0xf2, 0x06 };  // IECTurnaround
-    static const uint8_t iec_patch_8[] = { 0xf2, 0x07 };  // IECRelease
-
-    apply_patch(!emul_1541_proc, Kernal, BuiltinKernalROM, 0x0d40,
-                sizeof(iec_patch_1), iec_patch_1);
-    apply_patch(!emul_1541_proc, Kernal, BuiltinKernalROM, 0x0d23,
-                sizeof(iec_patch_2), iec_patch_2);
-    apply_patch(!emul_1541_proc, Kernal, BuiltinKernalROM, 0x0d36,
-                sizeof(iec_patch_3), iec_patch_3);
-    apply_patch(!emul_1541_proc, Kernal, BuiltinKernalROM, 0x0e13,
-                sizeof(iec_patch_4), iec_patch_4);
-    apply_patch(!emul_1541_proc, Kernal, BuiltinKernalROM, 0x0def,
-                sizeof(iec_patch_5), iec_patch_5);
-    apply_patch(!emul_1541_proc, Kernal, BuiltinKernalROM, 0x0dbe,
-                sizeof(iec_patch_6), iec_patch_6);
-    apply_patch(!emul_1541_proc, Kernal, BuiltinKernalROM, 0x0dcc,
-                sizeof(iec_patch_7), iec_patch_7);
-    apply_patch(!emul_1541_proc, Kernal, BuiltinKernalROM, 0x0e03,
-                sizeof(iec_patch_8), iec_patch_8);
-
-    // 1541 patches - skip ROM checksum
-    static const uint8_t drive_patch_1[] = { 0xea, 0xea };
-    static const uint8_t drive_patch_2[] = { 0xf2, 0x00 };
-
-    apply_patch(true, ROM1541, BuiltinDriveROM, 0x2ae4,
-                sizeof(drive_patch_1), drive_patch_1);
-    apply_patch(true, ROM1541, BuiltinDriveROM, 0x2ae8,
-                sizeof(drive_patch_1), drive_patch_1);
-    apply_patch(true, ROM1541, BuiltinDriveROM, 0x2c9b,
-                sizeof(drive_patch_2), drive_patch_2);
-    FIL f;
-    f_open(&f, "/c64_fast_reset.rom", FA_CREATE_ALWAYS | FA_WRITE);
-    UINT bw;
-    f_write(&f, Kernal, KERNAL_ROM_SIZE, &bw);
-    f_close(&f);
-*/
+    (void)fast_reset;
+    (void)emul_1541_proc;
 }
 
 

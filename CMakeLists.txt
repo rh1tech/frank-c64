@@ -396,12 +396,13 @@ add_executable(frank-c64
     src/ui/settings_ui.c
     src/ui/ingame.c
     src/ui/welcome.c
+    src/ui/need_roms.c
     # the emulator's RP2350 glue
     src/rp2350/Display_rp2350.cpp
     ${C64_GLUE_SOURCE}
     src/rp2350/gcr_alloc.cpp
     src/rp2350/Prefs_rp2350.cpp
-    src/rp2350/ROM_data.cpp
+    src/rp2350/c64_roms.c
     src/rp2350/SID_rp2350.cpp
     ${C64_SID_SOURCES}
     # the Frodo 4 core

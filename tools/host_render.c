@@ -22,6 +22,8 @@
 #include "ui/settings_ui.h"
 #include "ui/ui_core.h"
 #include "ui/welcome.h"
+#include "need_roms.h"
+#include "pixfont.h"
 
 /* ---- FatFs on stdio ---- */
 
@@ -190,10 +192,31 @@ static void basic_shot(uint8_t *shot) {
         }
 }
 
+/* a ROM out of the card's copy ($SD): the firmware carries none */
+static const uint8_t *card_rom(const char *path, size_t size) {
+    char p[512];
+    snprintf(p, sizeof p, "%s%s", getenv("SD") ? getenv("SD") : ".", path);
+    FILE *f = fopen(p, "rb");
+    uint8_t *rom = calloc(1, size);
+    if (!f || fread(rom, 1, size, f) != size) {
+        fprintf(stderr, "%s is needed\n", p);
+        exit(1);
+    }
+    fclose(f);
+    return rom;
+}
+
 int main(int argc, char **argv) {
     out_dir = argc > 1 ? argv[1] : ".";
     pio = getenv("FN_PIO") != NULL;
     ui_init();
+    pix_set_rom(card_rom("/c64/roms/chargen.rom", 4096));
+
+    static const step_t s_need[] = {{2, 0, "need_roms"}, {-1, 0, NULL}};
+    run(s_need);
+    static const char *const files[] = {"basic.rom - BASIC, 8 KB (901226-01)", "kernal.rom - KERNAL, 8 KB (901227-03)", "chargen.rom - the characters, 4 KB (901225-01)", "dos1541.rom - the 1541 drive, 16 KB (325302-01 + 901229-05)", NULL};
+    need_roms_draw("Commodore 64", "/c64/roms", files);
+    ui_hal_wait_vblank();   /* the frame that is saved: after the one that presents it */
 
     static const step_t s_welcome[] = {{30, 0, "welcome_ready"}, {110, 0, "welcome_load"}, {190, 0, "welcome_loading"}, {272, 0, "welcome_run"},
                                        {300, 0, "welcome"}, {380, 0, "welcome_wash"}, {385, UI_BTN_A, NULL},

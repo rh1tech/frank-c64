@@ -425,7 +425,8 @@ disk mounted, waiting for an ATN that is never asserted. The shipped
 patches, which Frodo implements as traps rather than in GCR.
 
 The unpatched ROMs were present in `ROM_data.cpp` but **commented out**
-to save flash. They are now behind `#if EMUL_1541_PROC`, and
+to save flash. (Since then all the ROMs come from the SD card and `c64_roms.c` patches them as it
+loads them.) They were put behind `#if EMUL_1541_PROC`, and
 `build_1541_roms()` in `C64_rp2350.cpp` rebuilds the set: KERNAL with
 only the fast-reset patch and *none* of the IEC ones, drive ROM with all
 five drive patches. 24 KB of SRAM, only in builds that asked.

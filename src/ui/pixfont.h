@@ -12,6 +12,8 @@
 #define PIX_W 8
 #define PIX_H 8
 
+/* The 4 KB character ROM; before it nothing is drawn */
+void pix_set_rom(const uint8_t *rom);
 /* Width of s at scale, in pixels (every character PIX_W) */
 int pix_width(const char *s, int scale);
 /* s in the upper case and graphics set (lower case drawn as upper case),

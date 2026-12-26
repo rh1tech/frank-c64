@@ -65,6 +65,8 @@ void c64_ui_init(void);
 /* The welcome screen (when set; notice: a line in the C64's error style or
  * NULL). True: the autostart file may start (no button cut it short). */
 bool c64_ui_welcome(const char *notice);
+/* The ROMs are not on the card: says which, and restarts once they are */
+void c64_ui_need_roms(void);
 /* Over the running C64, between frames: the menu (F12), or the file browser
  * straight away (F11). Returns with the C64 running again. */
 void c64_ui_menu(bool files);

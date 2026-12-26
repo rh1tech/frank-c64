@@ -154,7 +154,21 @@ Without a configured frank-sdk bench, `flash.sh` falls back to picotool.
 
 ## SD card
 
-FAT32 or exFAT. Disk images and programs go in `/c64` (any directory works:
+FAT32 or exFAT. The C64's ROMs are not part of the firmware; it reads them from
+`/c64/roms`. Use dumps of your own machine:
+
+| File | What | Size | CRC32 |
+|---|---|---|---|
+| `basic.rom` | BASIC V2 | 8 KB | `f833d117` |
+| `kernal.rom` | KERNAL, revision 3 | 8 KB | `dbe3e7c7` |
+| `chargen.rom` | the characters | 4 KB | `ec4272ee` |
+| `dos1541.rom` | the 1541's DOS; needed only by builds with `C64_EMUL_1541_PROC` | 16 KB | `899fa3c5` |
+
+Without them the firmware shows which files are missing, and starts when they are
+there. A board without PSRAM cannot show that screen: the names are on its serial
+console only.
+
+Disk images and programs go in `/c64` (any directory works:
 the file browser remembers where it was). D64, G64 and D81 disk images, PRG
 files and CRT cartridges (EasyFlash included).
 

@@ -85,7 +85,7 @@
     {
       "id": "c64",
       "title": "Commodore 64",
-      "description": "A Commodore 64 (PAL) on Frodo4 with SID sound over I2S or PWM. Loads D64 and D81 disk images from the SD card.",
+      "description": "A Commodore 64 (PAL) on Frodo4 with SID sound over I2S or PWM. Loads D64 and D81 disk images from the SD card, and the ROMs, which you supply.",
       "controls": "PS/2 or USB keyboard, NES/SNES/USB pad. F9: swap port, F10: disks, F11: RESTORE.",
       "cover": "cover.png",
       "coverCredit": {
