@@ -17,7 +17,7 @@
 #include "browser_view.h"
 #include "ui_core.h"
 
-#define CARD_W 336
+#define CARD_W (text_is_crisp() ? 384 : 336)   /* composite's letters are wider */
 #define CARD_X ((640 - CARD_W) / 2)
 #define FRAME 8                     /* the card's light blue border */
 #define ITEM_H 32
@@ -52,7 +52,7 @@ static void draw_card(int sel) {
     memcpy(ui_back, ui_bg, GFX_W * GFX_H);
     gfx_target(ui_back);
     const int h = card_h(), y0 = (480 - h) / 2;
-    gfx_shadow(CARD_X - FRAME, y0 - FRAME + 8, CARD_W + 2 * FRAME, h + 2 * FRAME, 4, 16, 12, RAMP_SHADOW);
+    if (ui_hal_shadow()) gfx_shadow(CARD_X - FRAME, y0 - FRAME + 8, CARD_W + 2 * FRAME, h + 2 * FRAME, 4, 16, 12, RAMP_SHADOW);
     gfx_fill(CARD_X - FRAME, y0 - FRAME, CARD_W + 2 * FRAME, h + 2 * FRAME, C_BAR);
     gfx_fill(CARD_X, y0, CARD_W, h, C_BG);
     static const uint8_t rows[PIX_H] = {RAMP_TEXT + 15, RAMP_TEXT + 15, RAMP_TEXT + 15, RAMP_TEXT + 15,

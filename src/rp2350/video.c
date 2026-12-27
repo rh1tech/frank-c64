@@ -201,7 +201,9 @@ void video_set_crt(int mode, int strength) {
 void *frank_video_hires_memory(size_t n) {
     size_t have = 0;
     void *p = c64_mem_spare(&have);
-    return have >= n ? p : NULL;
+    /* not enough of it, as on every board so far: the heap's, for good (27 KB of
+     * about 70), or the menus are halved and their small text is hard to read */
+    return have >= n ? p : frank_sram_malloc(n);
 }
 
 void video_init(void) {
